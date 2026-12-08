@@ -79,14 +79,14 @@ The sidebar starts at 220px wide (drag range 180–520px; double-click its divid
 
 ### Download
 
-Download **[Bento 0.4.0](https://github.com/banduoba/bento/releases/tag/v0.4.0)** or visit the [latest Releases page](https://github.com/banduoba/bento/releases/latest).
+Download **[Bento 0.5.0](https://github.com/banduoba/bento/releases/tag/v0.5.0)** or visit the [latest Releases page](https://github.com/banduoba/bento/releases/latest).
 
 | Mac | Installer | App archive |
 | --- | --- | --- |
-| Apple Silicon (M1 or newer) | [Apple Silicon DMG](https://github.com/banduoba/bento/releases/download/v0.4.0/Bento_0.4.0_macOS_AppleSilicon_arm64.dmg) | [Apple Silicon ZIP](https://github.com/banduoba/bento/releases/download/v0.4.0/Bento_0.4.0_macOS_AppleSilicon_arm64.app.zip) |
-| Intel | [Intel DMG](https://github.com/banduoba/bento/releases/download/v0.4.0/Bento_0.4.0_macOS_Intel_x86_64.dmg) | [Intel ZIP](https://github.com/banduoba/bento/releases/download/v0.4.0/Bento_0.4.0_macOS_Intel_x86_64.app.zip) |
+| Apple Silicon (M1 or newer) | [Apple Silicon DMG](https://github.com/banduoba/bento/releases/download/v0.5.0/Bento_0.5.0_macOS_AppleSilicon_arm64.dmg) | [Apple Silicon ZIP](https://github.com/banduoba/bento/releases/download/v0.5.0/Bento_0.5.0_macOS_AppleSilicon_arm64.app.zip) |
+| Intel | [Intel DMG](https://github.com/banduoba/bento/releases/download/v0.5.0/Bento_0.5.0_macOS_Intel_x86_64.dmg) | [Intel ZIP](https://github.com/banduoba/bento/releases/download/v0.5.0/Bento_0.5.0_macOS_Intel_x86_64.app.zip) |
 
-Open the DMG and drag **Bento** into `/Applications`, or extract the matching ZIP. [SHA256SUMS](https://github.com/banduoba/bento/releases/download/v0.4.0/SHA256SUMS) lists checksums. Intel Macs do not need Rosetta. Intel builds are cross-compiled; native Intel hardware testing is pending.
+Open the DMG and drag **Bento** into `/Applications`, or extract the matching ZIP. [SHA256SUMS](https://github.com/banduoba/bento/releases/download/v0.5.0/SHA256SUMS) lists checksums. Intel Macs do not need Rosetta. Intel builds are cross-compiled; native Intel hardware testing is pending.
 
 The build is not notarized by Apple, so macOS may block the first launch. Either *right-click → Open*, or clear the download quarantine flag once:
 
@@ -195,7 +195,7 @@ src-tauri/tauri.conf.json  Window and bundle configuration
 
 ## Status & limitations
 
-Bento is young software (`0.4.0`). Know before you use it:
+Bento is young software (`0.5.0`). Know before you use it:
 
 - The application interface is currently **Simplified Chinese only**; native menu labels follow the macOS preferred language (English, Simplified Chinese or Traditional Chinese).
 - Select the architecture-specific release asset (`AppleSilicon_arm64` or `Intel_x86_64`). The Intel build is cross-compiled; native Intel hardware testing is pending. Intel Macs do not need Rosetta.

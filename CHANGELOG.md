@@ -1,7 +1,11 @@
 # Changelog
 
-## Unreleased
+## 0.5.0 — 2026-12-08
 
+- Navigating up to a parent or ancestor directory (via breadcrumb click, `Backspace`, `⌘↑`, path menu, or collapsing a column) now automatically selects the directory you came from and scrolls it into view across list, icon, and column views.
+- Added native macOS `QLThumbnailGenerator` thumbnails (with ImageIO 96px hardware-downsampled fallback) for images, PDFs, videos, PSD/AI/EPS, and RAW files, reusing the system thumbnail cache and eliminating multi-GB WebKit full-resolution image decoding.
+- Made the `fsearch` local index optional (defaulting to lightweight macOS Spotlight mode to save ~200+ MB RAM and background indexing CPU) with a Settings → Search toggle, excluded system folders (`/System`, `/Library`, `~/Library` except iCloud Drive) by default with a quick "含系统目录" toggle, tuned search debounce, and virtualized search results.
+- Bounded Rust/JS system icon caches by file type with LRU eviction and `autoreleasepool`, capped global `rayon` threads to 4, reused `Intl.Collator` and cached `fmtDate` day boundaries, gated recursive `dirActivity` scans to date-visible/sorted views, and pruned closed-tab caches and history limits.
 - Fixed Copy and Select All in the focused native Quick Look preview, including PDF and text documents, while preserving file-list clipboard operations and copy-name/path shortcuts.
 
 - Back and Forward restore each tab's per-visit selection after directory loading and scroll it into view. Missing or filtered items are skipped, new user selections cancel pending restores, and no-op navigation preserves selection.

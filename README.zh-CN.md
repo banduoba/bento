@@ -79,14 +79,14 @@
 
 ### 下载
 
-下载 **[Bento 0.4.0](https://github.com/banduoba/bento/releases/tag/v0.4.0)**，或查看[最新 Releases 页面](https://github.com/banduoba/bento/releases/latest)。
+下载 **[Bento 0.5.0](https://github.com/banduoba/bento/releases/tag/v0.5.0)**，或查看[最新 Releases 页面](https://github.com/banduoba/bento/releases/latest)。
 
 | Mac 类型 | 安装包 | 应用压缩包 |
 | --- | --- | --- |
-| Apple Silicon（M1 或更新） | [Apple Silicon DMG](https://github.com/banduoba/bento/releases/download/v0.4.0/Bento_0.4.0_macOS_AppleSilicon_arm64.dmg) | [Apple Silicon ZIP](https://github.com/banduoba/bento/releases/download/v0.4.0/Bento_0.4.0_macOS_AppleSilicon_arm64.app.zip) |
-| Intel | [Intel DMG](https://github.com/banduoba/bento/releases/download/v0.4.0/Bento_0.4.0_macOS_Intel_x86_64.dmg) | [Intel ZIP](https://github.com/banduoba/bento/releases/download/v0.4.0/Bento_0.4.0_macOS_Intel_x86_64.app.zip) |
+| Apple Silicon（M1 或更新） | [Apple Silicon DMG](https://github.com/banduoba/bento/releases/download/v0.5.0/Bento_0.5.0_macOS_AppleSilicon_arm64.dmg) | [Apple Silicon ZIP](https://github.com/banduoba/bento/releases/download/v0.5.0/Bento_0.5.0_macOS_AppleSilicon_arm64.app.zip) |
+| Intel | [Intel DMG](https://github.com/banduoba/bento/releases/download/v0.5.0/Bento_0.5.0_macOS_Intel_x86_64.dmg) | [Intel ZIP](https://github.com/banduoba/bento/releases/download/v0.5.0/Bento_0.5.0_macOS_Intel_x86_64.app.zip) |
 
-打开 DMG 后把 **Bento** 拖进 `/Applications`，或解压对应架构的 ZIP。[SHA256SUMS](https://github.com/banduoba/bento/releases/download/v0.4.0/SHA256SUMS) 提供校验值。Intel Mac 无需 Rosetta。Intel 版本通过交叉编译生成；Intel 原生硬件测试尚待完成。
+打开 DMG 后把 **Bento** 拖进 `/Applications`，或解压对应架构的 ZIP。[SHA256SUMS](https://github.com/banduoba/bento/releases/download/v0.5.0/SHA256SUMS) 提供校验值。Intel Mac 无需 Rosetta。Intel 版本通过交叉编译生成；Intel 原生硬件测试尚待完成。
 
 该构建未经 Apple 公证，首次启动可能被 macOS 拦截：可以 *右键 → 打开*，或者执行一次下面的命令清除下载隔离标记：
 
@@ -195,7 +195,7 @@ src-tauri/tauri.conf.json  窗口与打包配置
 
 ## 现状与限制
 
-Bento 还很年轻（`0.4.0`），使用前请了解：
+Bento 还很年轻（`0.5.0`），使用前请了解：
 
 - 应用界面目前**仅有简体中文**；原生菜单文字遵循 macOS 首选语言（英语、简体中文或繁体中文）。
 - 请按架构选择安装包：`AppleSilicon_arm64` 或 `Intel_x86_64`。Intel 版本通过交叉编译生成；Intel 原生硬件测试尚待完成。Intel Mac 无需 Rosetta。
