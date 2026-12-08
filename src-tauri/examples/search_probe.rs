@@ -10,6 +10,9 @@ fn fsearch_engine() -> Option<&'static fsearch::Engine> {
                 dir: fsearch::default_dir(&home),
                 home: home.clone(),
                 skip: None,
+                index_content: true,
+                prefault: false,
+                search_threads: Some(4),
             }) {
                 Ok(e) => Some(e),
                 Err(err) => { eprintln!("fsearch init failed: {err}"); None }

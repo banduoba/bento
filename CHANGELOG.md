@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.5.1 — 2026-12-08
+
+- Vendored and trimmed `fsearch` to default to **filename-only local indexing** (content indexing is now opt-in in Settings → Search), dropping idle/search RAM from 250+ MB down to ~44 MB while preserving 10–30 ms filename search; bounded live disk verification ("正在核对磁盘…") to 280 ms / 15,000 entries and skipped `/Volumes` and `/` when system folders are excluded.
+- Added Andy Matuschak-style **stacked side-spine folder tabs** inside each pane (enabled by default, toggleable to classic top tabbar per pane or in Settings → General), showing full folder names vertically with left/right page-flipping via click, wheel/trackpad swipe, compact `‹ N/M ›` pager, and direct drag-and-drop onto spines.
+- Added **multi-select `⌘⇧N` auto-grouping**: creating a new folder with 2 or more selected items automatically moves them into the new folder and enters inline rename with single-step `⌘Z` Undo (0 or 1 selected item still creates an empty folder).
+- Added **Move / Copy to other open panes** (`移动到其他窗格` / `复制到其他窗格`) in the file context menu, listing each visible pane and its active folder.
+- Added a **leftmost titlebar sidebar toggle button** and bound **`⌘S`** (Dia/Arc style, retaining `⌥⌘S` alias) to toggle the sidebar even when hidden.
+- Added a **full clickable path bar** in the bottom status bar for the focused pane, allowing direct one-click navigation to any ancestor directory.
+- Anchored the **layout picker** in the right titlebar with a refined thin-stroke grid icon aligned with the other toolbar controls, eliminating horizontal shifting when switching folders; polished context menu hover and submenu transitions.
+
 ## 0.5.0 — 2026-12-08
 
 - Navigating up to a parent or ancestor directory (via breadcrumb click, `Backspace`, `⌘↑`, path menu, or collapsing a column) now automatically selects the directory you came from and scrolls it into view across list, icon, and column views.
