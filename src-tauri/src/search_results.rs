@@ -99,6 +99,8 @@ struct Request {
     mode: String,
     format: String,
     limit: usize,
+    use_local_index: bool,
+    include_system_files: bool,
 }
 fn cancelled(cancel: &AtomicBool) -> Result<()> {
     if cancel.load(Ordering::Relaxed) {
@@ -142,6 +144,94 @@ fn hidden(path: &Path) -> bool {
 }
 fn visible(path: &Path, show_hidden: bool) -> bool {
     show_hidden || !hidden(path)
+}
+fn cached_home_path() -> Option<&'static Path> {
+    static HOME: OnceLock<Option<PathBuf>> = OnceLock::new();
+    HOME.get_or_init(|| std::env::var_os("HOME").map(PathBuf::from))
+        .as_deref()
+}
+fn is_system_path_with_home(path: &Path, home: Option<&Path>) -> bool {
+    const SYSTEM_ROOTS: &[&str] = &[
+        "/System",
+        "/Library",
+        "/usr",
+        "/bin",
+        "/sbin",
+        "/private",
+        "/opt",
+        "/cores",
+        "/dev",
+        "/etc",
+        "/var",
+        "/Volumes/Macintosh HD/System",
+        "/Volumes/Macintosh HD/Library",
+        "/Volumes/Macintosh HD/usr",
+        "/Volumes/Macintosh HD/bin",
+        "/Volumes/Macintosh HD/sbin",
+        "/Volumes/Macintosh HD/private",
+        "/Volumes/Macintosh HD/opt",
+        "/Volumes/Macintosh HD/cores",
+    ];
+    if SYSTEM_ROOTS.iter().any(|root| path.starts_with(root)) {
+        return true;
+    }
+    if let Some(home) = home {
+        let user_library = home.join("Library");
+        if path.starts_with(&user_library) {
+            // 保留 iCloud 云盘（~/Library/Mobile Documents），仅排除系统资源库与缓存目录。
+            let icloud = user_library.join("Mobile Documents");
+            return !path.starts_with(&icloud);
+        }
+    }
+    false
+}
+fn excluded_system_path(path: &Path, request: &Request, explicit_roots: &[PathBuf]) -> bool {
+    if request.include_system_files {
+        return false;
+    }
+    let home = cached_home_path();
+    if !is_system_path_with_home(path, home) {
+        return false;
+    }
+    // 用户明确在系统目录内使用「当前文件夹」或指定搜索范围时允许搜索该目录。
+    if explicit_roots
+        .iter()
+        .any(|root| is_system_path_with_home(root, home) && path.starts_with(root))
+    {
+        return false;
+    }
+    if request.scope == "pane" {
+        if let Some(raw) = request.root.as_deref() {
+            let root = Path::new(raw);
+            if is_system_path_with_home(root, home) && path.starts_with(root) {
+                return false;
+            }
+        }
+    }
+    true
+}
+fn user_space_spotlight_roots() -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    if let Some(home) = cached_home_path() {
+        if home.is_dir() {
+            out.push(home.to_path_buf());
+        }
+    }
+    let apps = Path::new("/Applications");
+    if apps.is_dir() {
+        out.push(apps.to_path_buf());
+    }
+    if let Ok(rd) = fs::read_dir("/Volumes") {
+        for entry in rd.flatten() {
+            let p = entry.path();
+            if let Ok(md) = fs::symlink_metadata(&p) {
+                if md.is_dir() && !md.file_type().is_symlink() {
+                    out.push(p);
+                }
+            }
+        }
+    }
+    out
 }
 fn directory(raw: &str) -> Result<PathBuf> {
     let p = Path::new(raw);
@@ -682,7 +772,7 @@ fn local_scan(
             }
         };
         let path = entry.path();
-        if !visible(&path, request.show_hidden) {
+        if !visible(&path, request.show_hidden) || excluded_system_path(&path, request, &[root.to_path_buf()]) {
             continue;
         }
         let md = match fs::symlink_metadata(&path) {
@@ -926,13 +1016,14 @@ fn bounded_indexed(
 }
 const CANDIDATE_BUDGET: usize = 10000;
 fn eligible(path: &Path, roots: &[PathBuf], request: &Request) -> bool {
-    if !visible(path, request.show_hidden) {
+    if !visible(path, request.show_hidden) || excluded_system_path(path, request, roots) {
         return false;
     }
     let Ok(real) = fs::canonicalize(path) else {
         return false;
     };
     visible(&real, request.show_hidden)
+        && !excluded_system_path(&real, request, roots)
         && (roots.is_empty()
             || roots
                 .iter()
@@ -972,10 +1063,17 @@ fn indexed(
         fsearch_engine().ok_or_else(|| SearchError::new("unavailable", "搜索索引引擎无法启动"))?;
     let content = request.mode == "content";
     let original = parse_query(&request.query, content)?;
-    let scopes: Vec<Option<&PathBuf>> = if roots.is_empty() {
-        vec![None]
+    let user_roots = if roots.is_empty() && !request.include_system_files {
+        user_space_spotlight_roots()
     } else {
+        Vec::new()
+    };
+    let scopes: Vec<Option<&PathBuf>> = if !roots.is_empty() {
         roots.iter().map(Some).collect()
+    } else if !user_roots.is_empty() {
+        user_roots.iter().map(Some).collect()
+    } else {
+        vec![None]
     };
     let start = Instant::now();
     let mut source_remaining = *remaining;
@@ -1153,10 +1251,17 @@ fn spotlight(
 ) -> Result<()> {
     use std::process::Stdio;
     let query = parse_query(&request.query, false)?;
-    let scopes: Vec<Option<&PathBuf>> = if roots.is_empty() {
-        vec![None]
+    let user_roots = if roots.is_empty() && !request.include_system_files {
+        user_space_spotlight_roots()
     } else {
+        Vec::new()
+    };
+    let scopes: Vec<Option<&PathBuf>> = if !roots.is_empty() {
         roots.iter().map(Some).collect()
+    } else if !user_roots.is_empty() {
+        user_roots.iter().map(Some).collect()
+    } else {
+        vec![None]
     };
     let start = Instant::now();
     for root in scopes {
@@ -1501,7 +1606,11 @@ fn verify_live_names(
                     disk_read_warning(response);
                 }
             }
-            if kind.is_dir() && !system_alias(&path) && !completed.contains(&path) {
+            if kind.is_dir()
+                && !system_alias(&path)
+                && !excluded_system_path(&path, request, roots)
+                && !completed.contains(&path)
+            {
                 if let Some(entries) = disk_entries(&path, response) {
                     stack.push(entries);
                 }
@@ -1587,50 +1696,66 @@ fn progressive_global_names(
         .iter()
         .map(|root| directory(root))
         .collect::<Result<Vec<_>>>()?;
-    let index_request = request.clone();
-    let index_roots = roots.clone();
-    let (mut response, mut remaining) = parallel_name_sources(
-        request,
-        cancel,
-        publish,
-        move |reserved| match index_worker().run(cancel, Duration::from_secs(2), move |stop| {
-            let mut response = SearchResponse::new("fsearch");
-            let mut remaining = reserved;
-            let result = indexed(
-                &index_request,
-                &index_roots,
-                &stop,
-                &mut remaining,
-                &mut response,
-            );
-            Ok(IndexReply {
-                response,
-                remaining,
-                result,
-            })
-        }) {
-            Ok(reply) => reply,
-            Err(error) => IndexReply {
-                response: SearchResponse::new("fsearch"),
-                remaining: if error.code == "indexBusy" {
-                    reserved
-                } else {
-                    0
+    let (mut response, mut remaining) = if request.use_local_index {
+        let index_request = request.clone();
+        let index_roots = roots.clone();
+        parallel_name_sources(
+            request,
+            cancel,
+            publish,
+            move |reserved| match index_worker().run(cancel, Duration::from_secs(2), move |stop| {
+                let mut response = SearchResponse::new("fsearch");
+                let mut remaining = reserved;
+                let result = indexed(
+                    &index_request,
+                    &index_roots,
+                    &stop,
+                    &mut remaining,
+                    &mut response,
+                );
+                Ok(IndexReply {
+                    response,
+                    remaining,
+                    result,
+                })
+            }) {
+                Ok(reply) => reply,
+                Err(error) => IndexReply {
+                    response: SearchResponse::new("fsearch"),
+                    remaining: if error.code == "indexBusy" {
+                        reserved
+                    } else {
+                        0
+                    },
+                    result: Err(error),
                 },
-                result: Err(error),
             },
-        },
-        |reserved| {
-            let mut response = SearchResponse::new("spotlight");
-            let mut remaining = reserved;
-            let result = spotlight(request, &roots, cancel, &mut remaining, &mut response);
-            IndexReply {
-                response,
-                remaining,
-                result,
+            |reserved| {
+                let mut response = SearchResponse::new("spotlight");
+                let mut remaining = reserved;
+                let result = spotlight(request, &roots, cancel, &mut remaining, &mut response);
+                IndexReply {
+                    response,
+                    remaining,
+                    result,
+                }
+            },
+        )?
+    } else {
+        // 轻量模式：仅使用 macOS 原生 Spotlight + 局部磁盘核对，不启动常驻 fsearch 全盘索引。
+        let mut response = SearchResponse::new("spotlight");
+        let mut remaining = CANDIDATE_BUDGET;
+        if let Err(error) = spotlight(request, &roots, cancel, &mut remaining, &mut response) {
+            if error.code == "cancelled" {
+                return Err(error);
             }
-        },
-    )?;
+            response.warn("systemUnavailable", error.message);
+        }
+        if !response.items.is_empty() {
+            publish(&response);
+        }
+        (response, remaining)
+    };
     verify_siblings(
         request,
         &roots,
@@ -1661,6 +1786,12 @@ fn progressive_global_names(
 fn global_search(request: &Request, cancel: &AtomicBool) -> Result<SearchResponse> {
     if request.mode == "name" {
         return progressive_global_names(request, cancel, &|_| {});
+    }
+    if !request.use_local_index {
+        return Err(SearchError::new(
+            "localIndexDisabled",
+            "全局内容搜索需在「设置 → 搜索」中开启「高速本地索引（fsearch）」，或切换到「当前文件夹 / 主目录」进行免索引内容搜索。",
+        ));
     }
     let roots = request
         .roots
@@ -1816,6 +1947,8 @@ pub async fn search_query(
     mode: Option<String>,
     request_id: String,
     format: Option<String>,
+    use_local_index: Option<bool>,
+    include_system_files: Option<bool>,
 ) -> Result<SearchResponse> {
     execute_search(
         query,
@@ -1827,6 +1960,8 @@ pub async fn search_query(
         mode,
         request_id,
         format,
+        use_local_index.unwrap_or(true),
+        include_system_files.unwrap_or(true),
         None,
     )
     .await
@@ -1842,6 +1977,8 @@ pub async fn search_query_stream(
     mode: Option<String>,
     request_id: String,
     format: Option<String>,
+    use_local_index: Option<bool>,
+    include_system_files: Option<bool>,
     on_progress: tauri::ipc::Channel<SearchResponse>,
 ) -> Result<SearchResponse> {
     execute_search(
@@ -1854,6 +1991,8 @@ pub async fn search_query_stream(
         mode,
         request_id,
         format,
+        use_local_index.unwrap_or(true),
+        include_system_files.unwrap_or(true),
         Some(on_progress),
     )
     .await
@@ -1868,6 +2007,8 @@ async fn execute_search(
     mode: Option<String>,
     request_id: String,
     format: Option<String>,
+    use_local_index: bool,
+    include_system_files: bool,
     on_progress: Option<tauri::ipc::Channel<SearchResponse>>,
 ) -> Result<SearchResponse> {
     let active = Active::new(request_id)?;
@@ -1880,6 +2021,8 @@ async fn execute_search(
         mode: mode.unwrap_or_else(|| "name".into()),
         format: format.unwrap_or_else(|| "all".into()),
         limit: limit.unwrap_or(200).clamp(1, 1000),
+        use_local_index,
+        include_system_files,
     };
     tauri::async_runtime::spawn_blocking(move || {
         cancelled(&active.cancel)?;
@@ -1973,6 +2116,8 @@ mod tests {
             mode: "content".into(),
             format: "all".into(),
             limit: 200,
+            use_local_index: true,
+            include_system_files: true,
         }
     }
     fn run(f: &Fixture, r: &Request, b: &Budget) -> SearchResponse {
@@ -2337,6 +2482,8 @@ mod tests {
             Some("content".into()),
             "command_pane".into(),
             Some("document".into()),
+            None,
+            None,
         ))
         .unwrap();
         assert_eq!(r.items.len(), 1);
@@ -2354,6 +2501,8 @@ mod tests {
             None,
             None,
             "missing_pane".into(),
+            None,
+            None,
             None,
         ));
         assert_eq!(missing.err().unwrap().code, "invalidRoot");
@@ -2388,6 +2537,8 @@ mod tests {
                 None,
                 Some("name".into()),
                 request_id.into(),
+                None,
+                None,
                 None,
             ))
         };
@@ -3135,8 +3286,37 @@ mod tests {
             Some("name".into()),
             "global_invalid_explicit_regex".into(),
             None,
+            None,
+            None,
         ));
         assert_eq!(result.err().unwrap().code, "invalidQuery");
+
+        let disabled = tauri::async_runtime::block_on(search_query(
+            "needle".into(),
+            "global".into(),
+            None,
+            false,
+            None,
+            None,
+            Some("content".into()),
+            "global_content_local_index_disabled".into(),
+            None,
+            Some(false),
+            Some(false),
+        ));
+        assert_eq!(disabled.err().unwrap().code, "localIndexDisabled");
+    }
+
+    #[test]
+    fn system_path_filter_excludes_os_and_library_dirs_but_preserves_icloud_and_user_files() {
+        let home = Some(Path::new("/Users/meng"));
+        assert!(is_system_path_with_home(Path::new("/System/Library/Frameworks/a.tbd"), home));
+        assert!(is_system_path_with_home(Path::new("/Library/Developer/CommandLineTools/a"), home));
+        assert!(is_system_path_with_home(Path::new("/Volumes/Macintosh HD/System/Library/x"), home));
+        assert!(is_system_path_with_home(Path::new("/Users/meng/Library/Caches/foo"), home));
+        assert!(!is_system_path_with_home(Path::new("/Users/meng/Library/Mobile Documents/com~apple~CloudDocs/a.pdf"), home));
+        assert!(!is_system_path_with_home(Path::new("/Users/meng/Documents/04_tools/Fspace"), home));
+        assert!(!is_system_path_with_home(Path::new("/Applications/Bento.app"), home));
     }
 
     #[test]

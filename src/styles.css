@@ -1766,7 +1766,7 @@ button:focus-visible, .tab:focus-visible, .sb-item:focus-visible {
 .search-history-item.on .search-history-action { visibility: visible; }
 .search-item { border-radius: 5px; cursor: default; }
 .search-name-table .search-item { height: 21px; }
-.search-item:nth-child(even) { background: var(--row-stripe); }
+.search-item:nth-child(even), .search-item.even { background: var(--row-stripe); }
 .search-item:hover { background: var(--row-hover); }
 .search-item.on, .search-item.on:hover { background: var(--row-sel-focus); }
 .search-item .fileicon { width: 16px; height: 16px; margin: 0; display: inline-flex; align-items: center; justify-content: center; }

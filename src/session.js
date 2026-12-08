@@ -10,10 +10,13 @@ const counts = { '1': 1, '2c': 2, '2r': 2, '4': 4, '3l1r': 3, '3l2r': 3, '3t2b':
 const layoutOf = l => Object.hasOwn(counts, l) ? String(l) : '2c'
 const indexOf = (n, size, fallback = 0) => Number.isInteger(n) ? Math.min(Math.max(n, 0), size - 1) : fallback
 
+const MAX_HISTORY = 100
+const MAX_HISTORY_SELECTION = 200
+
 export function navigateTab(tab, { path, step, selection = [] } = {}) {
   const remember = () => {
     const snapshots = tab.history.map((_, i) => tab.historySelections?.[i] || [])
-    snapshots[tab.hi] = [...selection].filter(validPath)
+    snapshots[tab.hi] = [...selection].filter(validPath).slice(0, MAX_HISTORY_SELECTION)
     return snapshots
   }
   if (step) {
@@ -21,8 +24,13 @@ export function navigateTab(tab, { path, step, selection = [] } = {}) {
     return hi >= 0 && hi < tab.history.length ? { ...tab, hi, path: tab.history[hi], historySelections: remember() } : tab
   }
   if (!validPath(path) || path === tab.path) return tab
-  const history = [...tab.history.slice(0, tab.hi + 1), path]
-  const historySelections = [...remember().slice(0, tab.hi + 1), []]
+  let history = [...tab.history.slice(0, tab.hi + 1), path]
+  let historySelections = [...remember().slice(0, tab.hi + 1), []]
+  if (history.length > MAX_HISTORY) {
+    const drop = history.length - MAX_HISTORY
+    history = history.slice(drop)
+    historySelections = historySelections.slice(drop)
+  }
   return { ...tab, path, history, hi: history.length - 1, historySelections }
 }
 

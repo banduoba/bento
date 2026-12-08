@@ -23,7 +23,7 @@ const SECTIONS = [
  */
 export default function SettingsDialog({
   analyticsEnabled, onAnalyticsEnabledChange, analyticsPersistenceError, shortcuts = {}, onShortcutsChange,
-  open: visible, searchPaths, onChange, showHidden, onShowHiddenChange, autoRefresh, onAutoRefreshChange, layout, onLayoutChange, enterAction, onEnterActionChange, onExportSettings, onImportSettings, onRebuildIndex, onClose,
+  open: visible, searchPaths, onChange, useLocalIndex = false, onUseLocalIndexChange, includeSystemFiles = false, onIncludeSystemFilesChange, showHidden, onShowHiddenChange, autoRefresh, onAutoRefreshChange, layout, onLayoutChange, enterAction, onEnterActionChange, onExportSettings, onImportSettings, onRebuildIndex, onClose,
 }) {
   const [busy, setBusy] = useState(false)
   const [indexStatus, setIndexStatus] = useState(null)
@@ -204,7 +204,43 @@ export default function SettingsDialog({
                   ))}
                 </div>
               </div>
+              <div className="settings-card">
+                <div className="settings-option">
+                  <div className="settings-label">
+                    <div className="settings-option-title" id="settings-system-files-title">搜索包含系统文件夹</div>
+                    <p id="settings-system-files-description">默认排除 /System、/Library、/usr、/private 及 ~/Library（保留 iCloud 云盘），可减少干扰结果并显著提升搜索速度与降低 CPU 占用。</p>
+                  </div>
+                  <button
+                    type="button"
+                    className="settings-toggle"
+                    role="switch"
+                    aria-checked={!!includeSystemFiles}
+                    aria-labelledby="settings-system-files-title"
+                    aria-describedby="settings-system-files-description"
+                    onClick={() => onIncludeSystemFilesChange?.(!includeSystemFiles)}
+                  >
+                    <span />
+                  </button>
+                </div>
+              </div>
               {hasTauri && <div className="settings-card">
+                <div className="settings-option">
+                  <div className="settings-label">
+                    <div className="settings-option-title" id="settings-local-index-title">高速本地索引（fsearch）</div>
+                    <p id="settings-local-index-description">关闭时全局文件名搜索直接使用 macOS 系统 Spotlight，可节省约 200+ MB 内存与后台索引 CPU；开启后支持全盘内容搜索与独立本地索引。</p>
+                  </div>
+                  <button
+                    type="button"
+                    className="settings-toggle"
+                    role="switch"
+                    aria-checked={!!useLocalIndex}
+                    aria-labelledby="settings-local-index-title"
+                    aria-describedby="settings-local-index-description"
+                    onClick={() => onUseLocalIndexChange?.(!useLocalIndex)}
+                  >
+                    <span />
+                  </button>
+                </div>
                 <div className="settings-option">
                   <div className="settings-label">
                     <div className="settings-option-title" id="settings-index-title">Bento 搜索索引</div>

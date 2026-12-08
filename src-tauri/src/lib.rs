@@ -23,6 +23,7 @@ mod settings_backup;
 mod session_exit;
 mod list_stream;
 mod native_icons;
+mod native_thumbs;
 mod native_menu;
 mod native_actions;
 mod file_labels;
@@ -42,14 +43,54 @@ static FSEARCH: OnceLock<Option<fsearch::Engine>> = OnceLock::new();
 // must never enter upstream locks or initialize the heavy indexing engine.
 static FSEARCH_READY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+fn fsearch_skip_dirs(home: &str, full_disk_access: bool) -> Vec<PathBuf> {
+    use std::ffi::OsString;
+    use std::os::unix::ffi::OsStringExt;
+
+    let mut skip: Vec<PathBuf> =
+        if full_disk_access && std::env::var_os("FSEARCH_RESTRICT").is_none() {
+            Vec::new()
+        } else {
+            fsearch::gated(home)
+                .into_iter()
+                .map(|bytes| PathBuf::from(OsString::from_vec(bytes)))
+                .collect()
+        };
+    for p in [
+        "/private/var/folders",
+        "/private/var/vm",
+        "/private/var/tmp",
+        "/System/Volumes/Data/private/var/folders",
+        "/System/Volumes/Data/private/var/vm",
+        "/System/Volumes/Data/private/var/tmp",
+    ] {
+        skip.push(PathBuf::from(p));
+    }
+    if !home.is_empty() {
+        let h = Path::new(home);
+        for rel in [
+            "Library/Caches",
+            "Library/Logs",
+            "Library/Saved Application State",
+            "Library/WebKit",
+            ".cache",
+            ".Trash",
+        ] {
+            skip.push(h.join(rel));
+        }
+    }
+    skip
+}
+
 fn fsearch_engine() -> Option<&'static fsearch::Engine> {
     FSEARCH
         .get_or_init(|| {
             let home = std::env::var("HOME").unwrap_or_default();
+            let skip = fsearch_skip_dirs(&home, fsearch::has_full_disk_access());
             match search_index::engine_dir(&home).and_then(|dir| fsearch::Engine::start(fsearch::Options {
                 dir,
                 home,
-                skip: None,
+                skip: Some(skip),
             })) {
                 Ok(e) => Some(e),
                 Err(err) => {
@@ -1332,7 +1373,7 @@ async fn search(
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
     search_results::search_query(
         query, scope, root, show_hidden, limit, roots, mode,
-        format!("legacy_{}", NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)), None,
+        format!("legacy_{}", NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)), None, None, None,
     ).await.map(|r| r.items)
 }
 
@@ -1665,10 +1706,10 @@ struct DirActivity {
 }
 
 /// 递归计算目录「活动时间」：自身与全部子孙条目的最新修改时间。
-/// 限时预算（默认 400ms/目录）+ 条目上限，防止巨型目录卡住。
+/// 限时预算（默认 200ms/目录）+ 条目上限，防止巨型目录卡住。
 #[tauri::command]
 async fn dir_activity(paths: Vec<String>, budget_ms: Option<u64>) -> Result<Vec<DirActivity>, String> {
-    let budget = std::time::Duration::from_millis(budget_ms.unwrap_or(400));
+    let budget = std::time::Duration::from_millis(budget_ms.unwrap_or(200));
     tauri::async_runtime::spawn_blocking(move || {
         let start = std::time::Instant::now();
         let mut out = Vec::new();
@@ -1683,13 +1724,13 @@ async fn dir_activity(paths: Vec<String>, budget_ms: Option<u64>) -> Result<Vec<
             let mut stack = vec![root.to_path_buf()];
             let mut visited = 0usize;
             while let Some(dir) = stack.pop() {
-                if start.elapsed() > budget || visited > 20000 {
+                if start.elapsed() > budget || visited > 5000 {
                     break;
                 }
                 if let Ok(rd) = fs::read_dir(&dir) {
                     for e in rd.filter_map(|e| e.ok()) {
                         visited += 1;
-                        if visited > 20000 {
+                        if visited > 5000 {
                             break;
                         }
                         if let Ok(md) = e.metadata() {
@@ -3127,7 +3168,18 @@ fn enable_background_drag(app: &tauri::App) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // 限制全局 rayon 线程池规模：目录并行 stat 受 I/O 约束，4 线程即可跑满，避免创建十余个闲置线程。
+    let _ = rayon::ThreadPoolBuilder::new()
+        .num_threads(4)
+        .thread_name(|i| format!("bento-io-{i}"))
+        .build_global();
     tauri::Builder::default()
+        .register_asynchronous_uri_scheme_protocol("bento-thumb", |_ctx, request, responder| {
+            let query = request.uri().query().unwrap_or_default().to_owned();
+            tauri::async_runtime::spawn_blocking(move || {
+                responder.respond(native_thumbs::handle_request(&query));
+            });
+        })
         .manage(std::sync::Arc::new(session_store::SessionStore::default()))
         .manage(session_exit::ExitState::default())
         .plugin(tauri_plugin_clipboard_manager::init())
@@ -3149,11 +3201,13 @@ pub fn run() {
             );
             native_menu::install(app)?;
 
-            // 启动即预热 fsearch 引擎（后台加载/构建索引），避免首次搜索时慢
+            // 仅在主动触发索引重建重启时后台启动 fsearch；普通启动保持按需懒加载，
+            // 避免未打开搜索时在后台预热并常驻数百 MB 全盘索引内存。
             std::thread::spawn(|| {
-                if fsearch_engine().is_some() {
-                    search_index::maintenance_status();
+                if search_index::is_rebuilding() {
+                    let _ = fsearch_engine();
                 }
+                search_index::maintenance_status();
             });
             // 模板目录：用户把 .docx 等文件放进来后，「新建」子菜单会列出它们
             if let Ok(app_dir) = app.handle().path().app_data_dir() {

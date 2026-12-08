@@ -11,21 +11,39 @@ export function fmtSize(n) {
 }
 
 // 与 QSpace 一致：今天/昨天只显示时间，其余「2026/9/25 00:07」（月日不补零）
+let cachedDayStart = 0
+let cachedDayEnd = 0
+function todayStartMs() {
+  const nowMs = Date.now()
+  if (nowMs >= cachedDayStart && nowMs < cachedDayEnd) return cachedDayStart
+  const now = new Date(nowMs)
+  cachedDayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()
+  cachedDayEnd = cachedDayStart + 86400000
+  return cachedDayStart
+}
+
 export function fmtDate(ms) {
   if (!ms) return '--'
   const d = new Date(ms)
   const p = (n) => String(n).padStart(2, '0')
   const hm = `${p(d.getHours())}:${p(d.getMinutes())}`
-  const now = new Date()
-  const day = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime()
-  const diff = Math.round((day(now) - day(d)) / 86400000)
-  if (diff === 0) return `今天 ${hm}`
-  if (diff === 1) return `昨天 ${hm}`
+  const today = todayStartMs()
+  if (ms >= today && ms < today + 86400000) return `今天 ${hm}`
+  if (ms >= today - 86400000 && ms < today) return `昨天 ${hm}`
   return `${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()} ${hm}`
 }
 
 const IMG = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'svg', 'ico', 'tiff', 'avif'])
 export const isImage = (ext) => IMG.has(ext)
+
+// 列表与图标视图通过 macOS QuickLookThumbnailing / ImageIO 生成缩略图的扩展名集合
+const THUMB = new Set([
+  ...IMG, 'tif', 'heic', 'heif', 'jxl', 'psd', 'psb', 'ai', 'eps',
+  'raw', 'dng', 'cr2', 'cr3', 'nef', 'arw', 'orf', 'rw2',
+  'pdf',
+  'mp4', 'mov', 'm4v', 'mkv', 'avi', 'webm', 'wmv', 'flv', 'mts', 'm2ts', 'ts', '3gp',
+])
+export const hasThumbnail = (ext) => THUMB.has(ext)
 
 export function extColor(ext) {
   if (!ext) return '#8e8e93'
@@ -93,6 +111,20 @@ export function parentPath(p) {
   const parts = p.split('/').filter(Boolean)
   parts.pop()
   return '/' + parts.join('/')
+}
+
+export function childAlongPath(fromPath, toPath) {
+  if (typeof fromPath !== 'string' || typeof toPath !== 'string') return null
+  const normalize = p => p.replace(/\/+$/, '') || (p.startsWith('/') ? '/' : '')
+  const from = normalize(fromPath)
+  const to = normalize(toPath)
+  if (!from.startsWith('/') || !to.startsWith('/') || from === to) return null
+  const prefix = to === '/' ? '/' : `${to}/`
+  if (!from.startsWith(prefix)) return null
+  const rest = from.slice(prefix.length)
+  const slash = rest.indexOf('/')
+  const name = slash === -1 ? rest : rest.slice(0, slash)
+  return name ? `${prefix}${name}` : null
 }
 
 const ZH_NAMES = {

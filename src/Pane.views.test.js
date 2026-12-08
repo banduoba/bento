@@ -257,14 +257,17 @@ test('initial long column rename measurement survives passive effects', async t 
   assert.equal(events.at(-1)?.type, 'resize')
 })
 
-test('column parent request collapses the opened child without changing tab root', async t => {
+test('column parent request collapses the opened child without changing tab root and selects the previous folder', async t => {
   const h = await mountPane(t)
   let working = null
-  await h.update({ viewMode: 'columns', onSelect: () => {}, onActiveDirectory: (_, root, dir) => { working = dir } })
+  const selections = []
+  await h.update({ viewMode: 'columns', onSelect: (_, paths) => selections.push([...paths]), onActiveDirectory: (_, root, dir) => { working = dir } })
   await h.batch(h.requests[0], [entry('A', { is_dir: true })], true)
   await act(async () => h.root.findByProps({ 'data-path': '/d/A' }).props.onClick({ metaKey: false, ctrlKey: false, shiftKey: false }))
   assert.equal(working, '/d/A')
-  await h.update({ columnNavigate: { target: '/d', nonce: 1 } })
+  selections.length = 0
+  await h.update({ columnNavigate: { target: '/d', select: '/d/A', nonce: 1 } })
   assert.equal(working, '/d')
   assert.equal(h.root.findAllByProps({ 'data-column-path': '/d/A' }).length, 0)
+  assert.deepEqual(selections.at(-1), ['/d/A'])
 })

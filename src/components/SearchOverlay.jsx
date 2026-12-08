@@ -2,6 +2,7 @@ import useFileLabels from '../useFileLabels'
 import { fileLabelStyle, fileLabelMenuItem, applyFileLabel } from '../fileLabels'
 import FileLabelDot from './FileLabelDot'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useVirtualizer } from '@tanstack/react-virtual'
 import { api, fileSrc } from '../api'
 import { fmtDate, fmtSize, copyText } from '../format'
 import { IconCopy, IconSearch } from '../icons'
@@ -9,6 +10,8 @@ import FileIcon from './FileIcon'
 import ContextMenu from './ContextMenu'
 import { makeDragPreview, runNativeDrag } from '../nativeDrag'
 import { FORMATS, searchError, searchRequestId } from '../search/model.js'
+
+const SEARCH_NAME_COLLATOR = new Intl.Collator('zh-CN', { numeric: true })
 
 const SCOPES = [
   { id: 'global', label: '全局' },
@@ -108,6 +111,9 @@ export default function SearchOverlay({
   open,
   root,
   showHidden,
+  useLocalIndex = true,
+  includeSystemFiles = false,
+  onIncludeSystemFilesChange,
   searchPaths,
   scope,
   sortBy,
@@ -141,6 +147,7 @@ export default function SearchOverlay({
   const dragRef = useRef(null) // 原生拖拽状态
   const suppressClickRef = useRef(false)
   const inputRef = useRef(null)
+  const resultsScrollRef = useRef(null)
   const tokenRef = useRef(0)
   const timerRef = useRef(null)
   const statusPendingRef = useRef(false)
@@ -226,7 +233,7 @@ export default function SearchOverlay({
           setResults(partial.items)
           setResponse(partial)
           setElapsed(Math.round(performance.now() - t0))
-        })
+        }, useLocalIndex, includeSystemFiles)
         settled = true
         if (tokenRef.current !== token) return
         setResults(r.items)
@@ -240,7 +247,7 @@ export default function SearchOverlay({
         submitted = false
         if (tokenRef.current === token) setBusy(false)
       }
-    }, mode === 'name' ? 120 : 250)
+    }, mode === 'name' ? (scope === 'global' && q.length === 1 ? 320 : 220) : 300)
     return () => {
       settled = true
       clearTimeout(timerRef.current)
@@ -248,7 +255,7 @@ export default function SearchOverlay({
       ++tokenRef.current
       cancel()
     }
-  }, [open, query, scope, root, showHidden, searchPaths, mode, format, retry, composing])
+  }, [open, query, scope, root, showHidden, searchPaths, mode, format, retry, composing, useLocalIndex, includeSystemFiles])
 
   // 预览加载完成后滚动到第一处命中
   useEffect(() => {
@@ -259,7 +266,7 @@ export default function SearchOverlay({
 
   // Keep status polling single flight, including a close/reopen while an invoke is pending.
   useEffect(() => {
-    if (!open || scope !== 'global') {
+    if (!open || scope !== 'global' || !useLocalIndex) {
       setIdxStatus(null)
       return
     }
@@ -337,10 +344,18 @@ export default function SearchOverlay({
     const count = query.trim() ? sorted.length : history.length
     if (e.key === 'ArrowDown') {
       e.preventDefault()
-      setSelIdx((i) => Math.max(0, Math.min(i + 1, count - 1)))
+      const next = Math.max(0, Math.min(selIdx + 1, count - 1))
+      setSelIdx(next)
+      if (query.trim() && sorted.length) {
+        try { resultVirtual.scrollToIndex(next, { align: 'auto' }) } catch {}
+      }
     } else if (e.key === 'ArrowUp') {
       e.preventDefault()
-      setSelIdx((i) => Math.max(i - 1, 0))
+      const next = Math.max(selIdx - 1, 0)
+      setSelIdx(next)
+      if (query.trim() && sorted.length) {
+        try { resultVirtual.scrollToIndex(next, { align: 'auto' }) } catch {}
+      }
     } else if (e.key === 'Enter') {
       e.preventDefault()
       if (query.trim()) activateResult(sorted[selIdx])
@@ -353,10 +368,21 @@ export default function SearchOverlay({
     if (sortBy === 'btime') arr.sort((a, b) => (b.btime_ms || 0) - (a.btime_ms || 0))
     else if (sortBy === 'mtime') arr.sort((a, b) => (b.mtime_ms || 0) - (a.mtime_ms || 0))
     else if (sortBy === 'size') arr.sort((a, b) => (b.size || 0) - (a.size || 0))
-    else if (sortBy === 'name') arr.sort((a, b) => a.name.localeCompare(b.name, 'zh-CN', { numeric: true }))
+    else if (sortBy === 'name') arr.sort((a, b) => SEARCH_NAME_COLLATOR.compare(a.name, b.name))
     return arr // score：保持引擎返回的相关度顺序
   }, [results, sortBy])
-  const labels = useFileLabels(open ? sorted.map(item => item.path) : [], results)
+  const resultVirtual = useVirtualizer({
+    count: query.trim() ? sorted.length : 0,
+    getScrollElement: () => resultsScrollRef.current,
+    estimateSize: (index) => (mode === 'name' ? 21 : 46 + Math.min(sorted[index]?.lines?.length || 0, 2) * 17),
+    overscan: 12,
+    getItemKey: (index) => `${sorted[index]?.path ?? index}:${index}`,
+  })
+  const visibleResultItems = query.trim() ? resultVirtual.getVirtualItems() : []
+  const labels = useFileLabels(
+    open ? visibleResultItems.map((v) => sorted[v.index]?.path).filter(Boolean) : [],
+    results,
+  )
   const metadataAction = async action => {
     try { await action(); setActionError(null) } catch (error) { setActionError(String(error)) }
   }
@@ -531,6 +557,17 @@ export default function SearchOverlay({
               </button>
             ))}
           </div>
+          {onIncludeSystemFilesChange && (
+            <button
+              type="button"
+              className={`seg-btn search-sys-toggle${includeSystemFiles ? ' on' : ''}`}
+              aria-pressed={!!includeSystemFiles}
+              title="默认排除 /System、/Library、~/Library（保留 iCloud 云盘）等系统目录以提升速度并减少干扰"
+              onClick={() => onIncludeSystemFilesChange(!includeSystemFiles)}
+            >
+              含系统目录
+            </button>
+          )}
           <label className="search-select-label search-sort">
             <span>排序</span>
             <select aria-label="结果排序" value={sortBy} onChange={(e) => onSortChange(e.target.value)}>
@@ -567,7 +604,7 @@ export default function SearchOverlay({
         <div className={`search-body${mode === 'content' ? ' two-col' : ''}`}>
         <div className={`search-list-pane${mode === 'name' ? ' search-name-table' : ''}`}>
         {actionError && <div className="search-action-error" role="alert"><span>{actionError}</span><button className="btn small" onClick={() => setActionError(null)}>关闭</button></div>}
-        <div className="search-results" aria-label="搜索结果">
+        <div className="search-results" aria-label="搜索结果" ref={resultsScrollRef}>
           {mode === 'name' && query.trim() && (
             <div className="search-columns">
               <span className="search-column-name">名称</span>
@@ -589,60 +626,74 @@ export default function SearchOverlay({
           ) : !busy && sorted.length === 0 ? (
             error || response?.incomplete ? <div className="search-empty">{error ? '请重试搜索。' : '当前扫描未返回匹配项，可收窄范围后重试。'}</div> : <SearchGuide noResults />
           ) : (
-            sorted.map((item, i) => (
-              <div
-                key={item.path + i}
-                data-label-color={labels[item.path] || undefined}
-                style={fileLabelStyle(labels[item.path])}
-                className={`search-item${mode === 'content' ? ' search-item-content' : ''}${i === selIdx ? ' on' : ''}`}
-                title={`${item.path}\n${item.is_dir ? '--' : fmtSize(item.size)}`}
-                onMouseEnter={() => setSelIdx(i)}
-                onMouseDown={(e) => {
-                  if (e.button === 0) dragRef.current = { x: e.clientX, y: e.clientY, item, started: false }
-                }}
-                onClick={(e) => {
-                  if (suppressClickRef.current || e.target.closest('button')) return
-                  activateResult(item)
-                }}
-                onDoubleClick={(e) => {
-                  if (suppressClickRef.current || e.target.closest('button')) return
-                  activateResult(item)
-                }}
-                onContextMenu={(e) => {
-                  e.preventDefault()
-                  e.stopPropagation()
-                  setSelIdx(i)
-                  setMenu({ x: e.clientX, y: e.clientY, item })
-                }}
-              >
-                {mode === 'name' ? (
-                  <>
-                    {resultName(item)}
-                    <span className="search-dir" title={item.dir}>{item.dir}</span>
-                    <span className="search-size">{item.is_dir ? '--' : fmtSize(item.size)}</span>
-                    <span className="search-date">{fmtDate(createdDate ? item.btime_ms : item.mtime_ms)}</span>
-                  </>
-                ) : (
-                  <span className="search-main">
-                    <span className="search-heading">
-                      {resultName(item)}
-                      <span className="search-date" title={dateLabel}>{fmtDate(createdDate ? item.btime_ms : item.mtime_ms)}</span>
-                    </span>
-                    <span className="search-details">
-                      <span className="search-dir" title={item.dir}>{item.dir}</span>
-                      {item.matches != null && <span className="search-matches">{item.matches >= 20 ? '20+' : item.matches} 行命中</span>}
-                    </span>
-                    {item.lines?.slice(0, 2).map(line => (
-                      <span className="search-content-line" key={line.no}>
-                        <span className="line-no">{line.no}</span>
-                        <span className="line-text"><Highlight text={line.text} query={query} literal /></span>
+            <div className="search-virtual-list" style={{ height: resultVirtual.getTotalSize(), position: 'relative' }}>
+              {visibleResultItems.map((vItem) => {
+                const i = vItem.index
+                const item = sorted[i]
+                if (!item) return null
+                return (
+                  <div
+                    key={vItem.key}
+                    data-label-color={labels[item.path] || undefined}
+                    style={{
+                      ...fileLabelStyle(labels[item.path]),
+                      position: 'absolute',
+                      top: 0,
+                      left: 0,
+                      right: 0,
+                      transform: `translateY(${vItem.start}px)`,
+                    }}
+                    className={`search-item${i % 2 === 1 ? ' even' : ''}${mode === 'content' ? ' search-item-content' : ''}${i === selIdx ? ' on' : ''}`}
+                    title={`${item.path}\n${item.is_dir ? '--' : fmtSize(item.size)}`}
+                    onMouseEnter={() => setSelIdx(i)}
+                    onMouseDown={(e) => {
+                      if (e.button === 0) dragRef.current = { x: e.clientX, y: e.clientY, item, started: false }
+                    }}
+                    onClick={(e) => {
+                      if (suppressClickRef.current || e.target.closest('button')) return
+                      activateResult(item)
+                    }}
+                    onDoubleClick={(e) => {
+                      if (suppressClickRef.current || e.target.closest('button')) return
+                      activateResult(item)
+                    }}
+                    onContextMenu={(e) => {
+                      e.preventDefault()
+                      e.stopPropagation()
+                      setSelIdx(i)
+                      setMenu({ x: e.clientX, y: e.clientY, item })
+                    }}
+                  >
+                    {mode === 'name' ? (
+                      <>
+                        {resultName(item)}
+                        <span className="search-dir" title={item.dir}>{item.dir}</span>
+                        <span className="search-size">{item.is_dir ? '--' : fmtSize(item.size)}</span>
+                        <span className="search-date">{fmtDate(createdDate ? item.btime_ms : item.mtime_ms)}</span>
+                      </>
+                    ) : (
+                      <span className="search-main">
+                        <span className="search-heading">
+                          {resultName(item)}
+                          <span className="search-date" title={dateLabel}>{fmtDate(createdDate ? item.btime_ms : item.mtime_ms)}</span>
+                        </span>
+                        <span className="search-details">
+                          <span className="search-dir" title={item.dir}>{item.dir}</span>
+                          {item.matches != null && <span className="search-matches">{item.matches >= 20 ? '20+' : item.matches} 行命中</span>}
+                        </span>
+                        {item.lines?.slice(0, 2).map(line => (
+                          <span className="search-content-line" key={line.no}>
+                            <span className="line-no">{line.no}</span>
+                            <span className="line-text"><Highlight text={line.text} query={query} literal /></span>
+                          </span>
+                        ))}
                       </span>
-                    ))}
-                  </span>
-                )}
-                {revealAction(item)}
-              </div>
-            ))
+                    )}
+                    {revealAction(item)}
+                  </div>
+                )
+              })}
+            </div>
           )}
         </div>
         </div>

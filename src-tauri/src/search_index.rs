@@ -201,6 +201,12 @@ pub(crate) fn record_start_error(error: &str) {
     }
 }
 
+pub(crate) fn is_rebuilding() -> bool {
+    STORAGE
+        .get()
+        .is_some_and(|storage| storage.phase() == "building")
+}
+
 pub(crate) fn maintenance_status() -> (&'static str, Option<String>, Option<u64>) {
     let Some(storage) = STORAGE.get() else {
         return ("available", None, None);

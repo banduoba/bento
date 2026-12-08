@@ -279,9 +279,17 @@ export function ColumnView(props) {
     const request = props.columnNavigate
     if (!request) return
     const targetDepth = request.target === path ? -1 : trail.findIndex(folder => folder.path === request.target)
+    const nextDepth = targetDepth + 1
+    const previousPath = request.select || trail[nextDepth]?.path || null
     setTrail(targetDepth < 0 ? [] : trail.slice(0, targetDepth + 1))
-    setActiveDepth(targetDepth + 1)
-    props.onSelect(tabId, new Set())
+    setActiveDepth(nextDepth)
+    if (previousPath) {
+      props.onSelect(tabId, new Set([previousPath]))
+      const index = levels[nextDepth]?.entries.findIndex(entry => entry.path === previousPath) ?? -1
+      if (index >= 0) setKeyboardTarget({ depth: nextDepth, index, nonce: Date.now() })
+    } else {
+      props.onSelect(tabId, new Set())
+    }
   }, [props.columnNavigate?.nonce])
   useEffect(() => {
     if (!props.rootSettled) return

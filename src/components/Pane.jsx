@@ -22,6 +22,8 @@ import ContextMenu from './ContextMenu'
 import { ColumnView, IconView } from './ViewSurfaces'
 
 const MIME = 'application/x-bento'
+const NAME_COLLATOR = new Intl.Collator('zh-CN', { numeric: true })
+const KIND_COLLATOR = new Intl.Collator('zh-CN')
 
 function sortEntries(list, key, dir) {
   const f = dir === 'asc' ? 1 : -1
@@ -31,8 +33,8 @@ function sortEntries(list, key, dir) {
     if (key === 'size') c = a.size - b.size
     else if (key === 'mtime') c = a.mtime_ms - b.mtime_ms
     else if (key === 'btime') c = (a.btime_ms || 0) - (b.btime_ms || 0)
-    else if (key === 'kind') c = kindOf(a).localeCompare(kindOf(b), 'zh-CN') || a.name.localeCompare(b.name, 'zh-CN', { numeric: true })
-    else c = a.name.localeCompare(b.name, 'zh-CN', { numeric: true })
+    else if (key === 'kind') c = KIND_COLLATOR.compare(kindOf(a), kindOf(b)) || NAME_COLLATOR.compare(a.name, b.name)
+    else c = NAME_COLLATOR.compare(a.name, b.name)
     return c * f
   })
 }
@@ -575,10 +577,11 @@ export default function Pane({
     if (viewMode !== 'columns') onRowsCache(tab.id, rows.filter((r) => !r.isPseudo))
   }, [rows, tab.id, viewMode])
 
-  // 目录活动时间：后台递归计算（限预算），完成后按活动时间重排。
-  // 分批加载时 entries 会连着变，等这轮扫完再算，避免每一批都打一次 IPC。
+  // 目录活动时间：仅在显示修改/创建日期列或按日期排序时才后台递归计算，避免图标/分栏模式无谓扫盘。
+  const needsDirActivity = tab.sortKey === 'mtime' || tab.sortKey === 'btime'
+    || (viewMode === 'list' && (shownCols.includes('mtime') || shownCols.includes('btime')))
   useEffect(() => {
-    if (loadProgress) return
+    if (!needsDirActivity || loadProgress) return
     if (!entries?.length) return
     const dirs = entries.filter((e) => e.is_dir).map((e) => e.path).slice(0, 200)
     if (!dirs.length) return
@@ -603,7 +606,7 @@ export default function Pane({
     return () => {
       live = false
     }
-  }, [entries, tick, loadProgress])
+  }, [entries, tick, loadProgress, needsDirActivity])
 
   // History restores wait for the matching terminal snapshot so missing files
   // cannot become phantom selections or scroll a later visit unexpectedly.
@@ -622,6 +625,7 @@ export default function Pane({
     const idx = rows.findIndex((r) => r.path === visibleReveal.path)
     if (idx === -1) return
     if (!visibleReveal.selectionPaths) onSelect(tab.id, new Set([visibleReveal.path]))
+    anchorRef.current = idx
     try {
       virt.scrollToIndex(idx, { align: 'center' })
     } catch {}
@@ -658,6 +662,7 @@ export default function Pane({
     }
     previousVisibility.current = { tabId: tab.id, path: tab.path, showHidden: cfg.showHidden }
     setExpandedDirs(new Set())
+    setActivity({})
     springOwned.current.clear()
     springCloseTimers.current.forEach(clearTimeout)
     springCloseTimers.current.clear()

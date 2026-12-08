@@ -635,3 +635,6 @@ function mockApi() {
 }
 
 export const fileSrc = hasTauri ? convertFileSrc : (p) => ''
+export const thumbSrc = hasTauri
+  ? (p) => (typeof p === 'string' && p.startsWith('/') ? `bento-thumb://localhost/?path=${encodeURIComponent(p)}` : '')
+  : (p) => ''

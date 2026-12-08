@@ -7,8 +7,6 @@ use serde::Serialize;
 use tauri::AppHandle;
 
 #[cfg(target_os = "macos")]
-use std::collections::HashMap;
-#[cfg(target_os = "macos")]
 use std::sync::{LazyLock, Mutex};
 
 #[derive(Serialize)]
@@ -21,13 +19,148 @@ pub struct FileIcon {
 }
 
 const MAX_PATHS: usize = 128;
+#[cfg(any(target_os = "macos", test))]
+const MAX_CACHE_ENTRIES: usize = 512;
 /// 侧边栏 CSS 16px；64px 位图在 Retina 上仍超过 2x。
 #[cfg(target_os = "macos")]
 const ICON_PX: f64 = 64.0;
 
+#[cfg(any(target_os = "macos", test))]
+#[derive(Default)]
+struct IconCache {
+    map: std::collections::HashMap<String, (String, bool)>,
+    order: std::collections::VecDeque<String>,
+}
+
+#[cfg(any(target_os = "macos", test))]
+impl IconCache {
+    fn get(&mut self, key: &str) -> Option<(String, bool)> {
+        let value = self.map.get(key).cloned()?;
+        if let Some(pos) = self.order.iter().position(|k| k == key) {
+            if let Some(k) = self.order.remove(pos) {
+                self.order.push_back(k);
+            }
+        }
+        Some(value)
+    }
+
+    fn insert(&mut self, key: String, value: (String, bool)) {
+        if self.map.contains_key(&key) {
+            if let Some(pos) = self.order.iter().position(|k| k == &key) {
+                self.order.remove(pos);
+            }
+        } else if self.map.len() >= MAX_CACHE_ENTRIES {
+            if let Some(oldest) = self.order.pop_front() {
+                self.map.remove(&oldest);
+            }
+        }
+        self.order.push_back(key.clone());
+        self.map.insert(key, value);
+    }
+}
+
 #[cfg(target_os = "macos")]
-static CACHE: LazyLock<Mutex<HashMap<String, (String, bool)>>> =
-    LazyLock::new(|| Mutex::new(HashMap::new()));
+static CACHE: LazyLock<Mutex<IconCache>> = LazyLock::new(|| Mutex::new(IconCache::default()));
+
+#[cfg(any(target_os = "macos", test))]
+fn is_unique_file_ext(ext: &str) -> bool {
+    matches!(
+        ext,
+        "app"
+            | "icns"
+            | "ico"
+            | "exe"
+            | "lnk"
+            | "webloc"
+            | "url"
+            | "alias"
+            | "dmg"
+            | "pkg"
+            | "mpkg"
+            | "prefpane"
+            | "qlgenerator"
+            | "plugin"
+            | "bundle"
+            | "framework"
+            | "action"
+            | "workflow"
+            | "scptd"
+    )
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn is_package_dir_ext(ext: &str) -> bool {
+    matches!(
+        ext,
+        "app"
+            | "bundle"
+            | "framework"
+            | "pkg"
+            | "mpkg"
+            | "prefpane"
+            | "qlgenerator"
+            | "plugin"
+            | "xcodeproj"
+            | "xcworkspace"
+            | "playground"
+            | "photoslibrary"
+            | "photolibrary"
+            | "musiclibrary"
+            | "tvlibrary"
+            | "rtfd"
+            | "pages"
+            | "numbers"
+            | "key"
+            | "scptd"
+            | "workflow"
+            | "action"
+            | "appex"
+            | "kext"
+            | "xpc"
+    )
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn icon_cache_key_with_home(path: &str, home: Option<&str>) -> String {
+    let p = std::path::Path::new(path);
+    let Ok(md) = std::fs::symlink_metadata(p) else {
+        return format!("path:{path}");
+    };
+    if md.file_type().is_symlink() {
+        return format!("path:{path}");
+    }
+    let ext = p
+        .extension()
+        .map(|e| e.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    if md.is_file() {
+        if !is_unique_file_ext(&ext) {
+            return format!("file-ext:{ext}");
+        }
+        return format!("path:{path}");
+    }
+    if md.is_dir() {
+        if path == "/" || is_package_dir_ext(&ext) {
+            return format!("path:{path}");
+        }
+        if let Some(parent) = p.parent().and_then(|d| d.to_str()) {
+            if parent == "/" || parent == "/Volumes" || home.is_some_and(|h| h == parent) {
+                return format!("path:{path}");
+            }
+        }
+        if p.join("Icon\r").exists() {
+            return format!("path:{path}");
+        }
+        return "dir-generic".to_string();
+    }
+    format!("path:{path}")
+}
+
+#[cfg(target_os = "macos")]
+fn icon_cache_key(path: &str) -> String {
+    static HOME: LazyLock<Option<String>> = LazyLock::new(|| std::env::var("HOME").ok());
+    icon_cache_key_with_home(path, HOME.as_deref())
+}
 
 #[tauri::command]
 pub async fn file_icons(paths: Vec<String>, app: AppHandle) -> Result<Vec<FileIcon>, String> {
@@ -89,19 +222,20 @@ fn render_all(paths: Vec<String>) -> Vec<FileIcon> {
 
 #[cfg(target_os = "macos")]
 fn cached_icon(path: &str) -> Option<(String, bool)> {
+    let key = icon_cache_key(path);
     if let Some(hit) = CACHE
         .lock()
         .unwrap_or_else(|e| e.into_inner())
-        .get(path)
-        .cloned()
+        .get(&key)
     {
         return Some(hit);
     }
-    let rendered = render_icon(path)?;
+    // 每张图标独立 autoreleasepool，避免批量渲染时临时 NSImage / 位图缓冲堆积在主线程。
+    let rendered = objc2::rc::autoreleasepool(|_| render_icon(path))?;
     CACHE
         .lock()
         .unwrap_or_else(|e| e.into_inner())
-        .insert(path.to_string(), rendered.clone());
+        .insert(key, rendered.clone());
     Some(rendered)
 }
 
@@ -241,7 +375,9 @@ fn b64(data: &[u8]) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::b64;
+    use super::{b64, icon_cache_key_with_home, IconCache, MAX_CACHE_ENTRIES};
+    use std::fs;
+    use std::time::{SystemTime, UNIX_EPOCH};
 
     #[test]
     fn base64_vectors() {
@@ -250,5 +386,57 @@ mod tests {
         assert_eq!(b64(b"fo"), "Zm8=");
         assert_eq!(b64(b"foo"), "Zm9v");
         assert_eq!(b64(b"hello"), "aGVsbG8=");
+    }
+
+    #[test]
+    fn icon_cache_evicts_least_recently_used_when_full() {
+        let mut cache = IconCache::default();
+        for i in 0..=MAX_CACHE_ENTRIES {
+            cache.insert(format!("k{i}"), (format!("v{i}"), false));
+            if i == 1 {
+                assert!(cache.get("k0").is_some());
+            }
+        }
+        assert_eq!(cache.map.len(), MAX_CACHE_ENTRIES);
+        assert!(cache.get("k1").is_none());
+        assert!(cache.get("k0").is_some());
+    }
+
+    #[test]
+    fn icon_cache_key_shares_regular_files_and_ordinary_dirs_but_preserves_special_items() {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("bento-icon-key-{}-{nonce}", std::process::id()));
+        let home = root.join("home");
+        let docs = home.join("Documents");
+        let sub1 = docs.join("sub1");
+        let sub2 = docs.join("sub2");
+        let custom = docs.join("custom");
+        let app = docs.join("Demo.app");
+        fs::create_dir_all(&sub1).unwrap();
+        fs::create_dir_all(&sub2).unwrap();
+        fs::create_dir_all(&custom).unwrap();
+        fs::create_dir_all(&app).unwrap();
+        fs::write(custom.join("Icon\r"), b"").unwrap();
+        let a = sub1.join("a.rs");
+        let b = sub2.join("b.rs");
+        let pkg = sub1.join("install.pkg");
+        fs::write(&a, b"fn main(){}").unwrap();
+        fs::write(&b, b"fn other(){}").unwrap();
+        fs::write(&pkg, b"pkg").unwrap();
+
+        let h = home.to_str();
+        assert_eq!(icon_cache_key_with_home(a.to_str().unwrap(), h), "file-ext:rs");
+        assert_eq!(icon_cache_key_with_home(b.to_str().unwrap(), h), "file-ext:rs");
+        assert_eq!(icon_cache_key_with_home(sub1.to_str().unwrap(), h), "dir-generic");
+        assert_eq!(icon_cache_key_with_home(sub2.to_str().unwrap(), h), "dir-generic");
+        assert!(icon_cache_key_with_home(docs.to_str().unwrap(), h).starts_with("path:"));
+        assert!(icon_cache_key_with_home(custom.to_str().unwrap(), h).starts_with("path:"));
+        assert!(icon_cache_key_with_home(app.to_str().unwrap(), h).starts_with("path:"));
+        assert!(icon_cache_key_with_home(pkg.to_str().unwrap(), h).starts_with("path:"));
+
+        let _ = fs::remove_dir_all(&root);
     }
 }

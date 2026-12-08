@@ -156,3 +156,77 @@ test('a concurrent move removes only the missing member of a pending history sel
   await h.run(() => pane(h).onHistoryReady(pane(h).reveal, ['/home/kept']))
   assert.deepEqual([...pane(h).selection], ['/home/kept'])
 })
+
+test('navigating up to parent or ancestor selects and reveals the previous directory once rows arrive', async t => {
+  const h = await mountApp(t)
+  await nav(h, '/Users/meng/Documents/04_tools/Fspace')
+  assert.equal(pane(h).reveal, null)
+
+  // Parent via navParent (Backspace / ⌘↑ / path menu)
+  await h.run(() => pane(h).onParent(tab(h).id))
+  assert.equal(tab(h).path, '/Users/meng/Documents/04_tools')
+  assert.equal(pane(h).selection.size, 0)
+  const parentReq = pane(h).reveal
+  assert.equal(parentReq.kind, 'history')
+  assert.equal(parentReq.root, '/Users/meng/Documents/04_tools')
+  assert.deepEqual(parentReq.selectionPaths, ['/Users/meng/Documents/04_tools/Fspace'])
+
+  await h.run(() => pane(h).onHistoryReady(parentReq, ['/Users/meng/Documents/04_tools/Fspace']))
+  assert.deepEqual([...pane(h).selection], ['/Users/meng/Documents/04_tools/Fspace'])
+  assert.equal(pane(h).reveal.kind, 'history-ready')
+  assert.equal(pane(h).reveal.path, '/Users/meng/Documents/04_tools/Fspace')
+  await h.run(() => pane(h).onRevealDone())
+  assert.equal(pane(h).reveal, null)
+
+  // Jumping multiple levels up via breadcrumb path click selects the immediate child along the old path
+  await nav(h, '/Users/meng/Documents/04_tools/Fspace')
+  await nav(h, '/Users/meng/Documents')
+  assert.equal(tab(h).path, '/Users/meng/Documents')
+  assert.equal(pane(h).reveal.kind, 'history')
+  assert.deepEqual(pane(h).reveal.selectionPaths, ['/Users/meng/Documents/04_tools'])
+
+  // Jumping to root selects the top-level directory along the old path
+  await nav(h, '/')
+  assert.equal(tab(h).path, '/')
+  assert.deepEqual(pane(h).reveal.selectionPaths, ['/Users'])
+
+  // Navigating to a child or unrelated sibling does not auto-select
+  await nav(h, '/Users/meng')
+  assert.equal(pane(h).reveal, null)
+  await nav(h, '/tmp')
+  assert.equal(pane(h).reveal, null)
+})
+
+test('rapid parent navigation via Backspace supersedes pending reveal and selects the direct child in the grandparent', async t => {
+  const h = await mountApp(t)
+  await nav(h, '/Users/meng/Documents/04_tools/Fspace')
+  await key(h, 'Backspace')
+  const firstReq = pane(h).reveal
+  assert.equal(tab(h).path, '/Users/meng/Documents/04_tools')
+  assert.deepEqual(firstReq.selectionPaths, ['/Users/meng/Documents/04_tools/Fspace'])
+
+  await key(h, 'Backspace')
+  assert.equal(tab(h).path, '/Users/meng/Documents')
+  const secondReq = pane(h).reveal
+  assert.notEqual(secondReq.nonce, firstReq.nonce)
+  assert.deepEqual(secondReq.selectionPaths, ['/Users/meng/Documents/04_tools'])
+
+  // Late response from the first directory cannot overwrite the current state
+  await h.run(() => pane(h).onHistoryReady(firstReq, ['/Users/meng/Documents/04_tools/Fspace']))
+  assert.equal(pane(h).selection.size, 0)
+  assert.equal(pane(h).reveal.nonce, secondReq.nonce)
+
+  await h.run(() => pane(h).onHistoryReady(secondReq, ['/Users/meng/Documents/04_tools']))
+  assert.deepEqual([...pane(h).selection], ['/Users/meng/Documents/04_tools'])
+  assert.equal(pane(h).reveal.path, '/Users/meng/Documents/04_tools')
+})
+
+test('going back to an ancestor without a saved selection falls back to selecting the child directory', async t => {
+  const h = await mountApp(t)
+  await nav(h, '/Users/meng/Documents/04_tools')
+  await nav(h, '/Users/meng/Documents/04_tools/Fspace')
+  await travel(h, 'onBack')
+  assert.equal(tab(h).path, '/Users/meng/Documents/04_tools')
+  assert.equal(pane(h).reveal.kind, 'history')
+  assert.deepEqual(pane(h).reveal.selectionPaths, ['/Users/meng/Documents/04_tools/Fspace'])
+})

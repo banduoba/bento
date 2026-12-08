@@ -13,8 +13,8 @@ const bundle = await build({ entryPoints: [fileURLToPath(new URL('../App.jsx', i
   b.onResolve({filter:/(?:^|\/)components\/(Pane|Sidebar)$/},({path})=>({path:path.split('/').pop(),namespace:'test'}))
   b.onResolve({filter:/^@tauri-apps\/|^react-dom$/},({path})=>({path,namespace:'test'}))
   b.onLoad({filter:/.*/,namespace:'test'},({path})=>({loader:'js',contents:path==='api'
-    ? `export const hasTauri=true; export const fileSrc=x=>x; export const api=new Proxy({}, {get:(_,k)=>(...a)=>{const f=globalThis.${bridgeKey}.api[k];if(typeof f!=='function')throw Error('Missing test API: '+String(k));return f(...a)}})`
-    : path==='react-dom' ? 'export const createPortal=content=>content'
+    ? `export const hasTauri=true; export const fileSrc=x=>x; export const thumbSrc=x=>x; export const api=new Proxy({}, {get:(_,k)=>(...a)=>{const f=globalThis.${bridgeKey}.api[k];if(typeof f!=='function')throw Error('Missing test API: '+String(k));return f(...a)}})`
+    : path==='react-dom' ? 'export const createPortal=content=>content; export const flushSync=fn=>fn()'
     : path==='Pane'||path==='Sidebar'
       ? `import React from 'react'; export default function ${path}(props){return React.createElement('${path.toLowerCase()}-boundary',props)}`
       : path.endsWith('/app') ? `export const getVersion=async()=>"0.2.1"`

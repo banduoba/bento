@@ -16,7 +16,7 @@ import { api, hasTauri } from './api'
 import { bumpManualRefreshTick, directoryKey, invalidateDirectories, rootRefreshKey } from './paneFeedback'
 import { createQuickLookNavigation } from './quickLookNavigation'
 import { clearCut, getClip, retainCut, setClip, subscribeClip } from './clipboard'
-import { basename, parentPath, labelOf, copyText, folderTitle, makeMatcher } from './format'
+import { basename, parentPath, childAlongPath, labelOf, copyText, folderTitle, makeMatcher } from './format'
 import { dragState, isInternalDrag } from './nativeDrag'
 import { createSpringLoader } from './springFolders'
 import { normalizeBindings, validateBindings, resolveShortcut, shortcutLabel, viewAccelerators } from './keyBindings'
@@ -449,6 +449,11 @@ export default function App() {
         }
         if (cancelled) return
         if (keyCache.current.get(lex) !== key) {
+          if (keyCache.current.has(lex)) keyCache.current.delete(lex)
+          else if (keyCache.current.size >= 512) {
+            const oldest = keyCache.current.keys().next().value
+            if (oldest !== undefined) keyCache.current.delete(oldest)
+          }
           keyCache.current.set(lex, key)
           if (key !== lex) changed = true
         }
@@ -644,10 +649,21 @@ export default function App() {
     const current = locateTab(tabId)
     if (!current || navigateTab(current, { path }) === current) return
     const selection = selectionForNavigation(tabId)
+    const returnedChild = childAlongPath(current.path, path)
     trace(`nav tab=${tabId} -> ${path}`)
     locationChanged(tabId)
     updateTab(tabId, t => navigateTab(t, { path, selection }))
     setSel(s => ({ ...s, [tabId]: new Set() }))
+    if (returnedChild) {
+      setHistoryRequest(tabId, {
+        tabId,
+        root: path,
+        kind: 'history',
+        path: returnedChild,
+        selectionPaths: [returnedChild],
+        nonce: `history-${++transferRevealSequence.current}`,
+      })
+    }
   }
 
   const travel = (tabId, step) => {
@@ -659,7 +675,9 @@ export default function App() {
     locationChanged(tabId)
     updateTab(tabId, t => navigateTab(t, { step, selection }))
     setSel(s => ({ ...s, [tabId]: new Set() }))
-    const paths = next.historySelections[next.hi]
+    const saved = next.historySelections[next.hi]
+    const fallback = !saved?.length ? childAlongPath(current.path, next.path) : null
+    const paths = saved?.length ? saved : fallback ? [fallback] : null
     if (paths?.length) setHistoryRequest(tabId, { tabId, root: next.path, kind: 'history', path: paths[0], selectionPaths: paths, nonce: `history-${++transferRevealSequence.current}` })
   }
   const historyReady = (request, paths) => {
@@ -679,7 +697,7 @@ export default function App() {
     if (!tab) return
     const directory = workingDirectory(tabId)
     if (directory && directory !== tab.path) {
-      setColumnNavigate(requests => ({ ...requests, [tabId]: { target: parentPath(directory), nonce: ++columnNavSequence.current } }))
+      setColumnNavigate(requests => ({ ...requests, [tabId]: { target: parentPath(directory), select: directory, nonce: ++columnNavSequence.current } }))
     } else {
       nav(tabId, parentPath(tab.path))
     }
@@ -712,6 +730,42 @@ export default function App() {
       panes: c.panes.map((p, i) => (i === pi ? { ...p, active: ti } : p)),
     }))
   }
+
+  const liveTabIdSig = cfg
+    ? [
+        ...cfg.panes.flatMap(p => p.tabs.map(t => t.id)),
+        ...(cfg.workspaces || []).flatMap(w => (w.panes || []).flatMap(p => (p.tabs || []).map(t => t.id))),
+      ].join('\0')
+    : ''
+  useEffect(() => {
+    if (!cfg) return
+    const live = new Set(liveTabIdSig ? liveTabIdSig.split('\0') : [])
+    for (const map of [
+      rowsCache.current,
+      columnDirectories.current,
+      tabLocationRevisions.current,
+      tabSelectionRevisions.current,
+      previousTabModes.current,
+    ]) {
+      for (const id of Object.keys(map)) {
+        if (!live.has(id)) delete map[id]
+      }
+    }
+    for (const id of Object.keys(historyRequestsRef.current)) {
+      if (!live.has(id)) setHistoryRequest(id, null)
+    }
+    const prune = (setter) => setter(prev => {
+      const keys = Object.keys(prev)
+      if (!keys.some(id => !live.has(id))) return prev
+      const next = {}
+      for (const id of keys) if (live.has(id)) next[id] = prev[id]
+      return next
+    })
+    prune(setSel)
+    prune(setStats)
+    prune(setFilters)
+    prune(setColumnNavigate)
+  }, [liveTabIdSig])
 
   const closeTabOf = (tabId) =>
     setCfg((c) => {
@@ -2403,6 +2457,9 @@ export default function App() {
         open={searchOpen}
         root={focusedTab?.path || home}
         showHidden={cfg.showHidden}
+        useLocalIndex={!!cfg.useLocalIndex}
+        includeSystemFiles={!!cfg.includeSystemFiles}
+        onIncludeSystemFilesChange={(v) => setCfg((c) => ({ ...c, includeSystemFiles: v }))}
           scope={cfg.searchPrefs?.scope || 'global'}
           sortBy={cfg.searchPrefs?.sort || 'btime'}
           mode={cfg.searchPrefs?.mode || 'name'}
@@ -2427,6 +2484,10 @@ export default function App() {
       />
       <SettingsDialog
         open={settingsOpen}
+        useLocalIndex={!!cfg.useLocalIndex}
+        onUseLocalIndexChange={(v) => setCfg((c) => ({ ...c, useLocalIndex: v }))}
+        includeSystemFiles={!!cfg.includeSystemFiles}
+        onIncludeSystemFilesChange={(v) => setCfg((c) => ({ ...c, includeSystemFiles: v }))}
         analyticsEnabled={analyticsEnabled}
         analyticsPersistenceError={analyticsPersistenceError}
         onAnalyticsEnabledChange={onAnalyticsEnabledChange}

@@ -33,7 +33,7 @@ const bundle = await build({
         contents: path === 'portal'
           ? 'export const createPortal = (children) => children'
           : path === 'api'
-          ? `export const hasTauri = true; export const fileSrc = (path) => path; export const api = new Proxy({}, { get: (_, key) => (...args) => globalThis.${bridgeKey}.api[key](...args) })`
+          ? `export const hasTauri = true; export const fileSrc = (path) => path; export const thumbSrc = (path) => path; export const api = new Proxy({}, { get: (_, key) => (...args) => globalThis.${bridgeKey}.api[key](...args) })`
           : path === 'watch'
             ? `export const setWatch = () => {}; export const clearWatch = () => {}; export const onFsChange = (fn) => globalThis.${bridgeKey}.subscribe(fn)`
             : path === 'viewport'

@@ -23,13 +23,18 @@ const bundle = await build({
       b.onResolve({ filter: /(?:^|\/)api(?:\.js)?$/ }, () => ({
         path: 'api', namespace: 'test',
       }))
+      b.onResolve({ filter: /^@tanstack\/react-virtual$/ }, () => ({
+        path: 'virtual', namespace: 'test',
+      }))
       b.onResolve({ filter: /(?:FileIcon|ContextMenu|nativeDrag|format)$/ }, ({ path }) => ({
         path, namespace: 'test',
       }))
       b.onLoad({ filter: /.*/, namespace: 'test' }, ({ path }) => ({
         loader: 'js',
-        contents: path === 'api'
-          ? 'export const api=new Proxy({}, {get:(_,k)=>(...a)=>globalThis.__searchTest[k](...a)}); export const hasTauri=false; export const fileSrc=x=>x'
+        contents: path === 'virtual'
+          ? 'export const useVirtualizer = (opts) => ({ getTotalSize: () => opts.count * (opts.estimateSize ? opts.estimateSize(0) : 21), getVirtualItems: () => Array.from({ length: opts.count }, (_, index) => ({ index, key: opts.getItemKey ? opts.getItemKey(index) : index, start: index * 21, size: 21 })), scrollToIndex: () => {} })'
+          : path === 'api'
+          ? 'export const api=new Proxy({}, {get:(_,k)=>(...a)=>globalThis.__searchTest[k](...a)}); export const hasTauri=false; export const fileSrc=x=>x; export const thumbSrc=x=>x'
           : path.endsWith('nativeDrag')
             ? 'export const makeDragPreview=async()=>""; export const runNativeDrag=(...args)=>globalThis.__searchTest.drag(...args)'
             : path.endsWith('format')
@@ -178,7 +183,7 @@ async function mount(t, extra = {}) {
     },
     advance,
     pendingTimeouts: () => [...timers.values()].filter(timer => !timer.interval).length,
-    flush: () => advance(props.mode === 'name' ? 120 : 250),
+    flush: () => advance(props.mode === 'name' ? 220 : 300),
     async update(patch) {
       Object.assign(props, patch)
       await run(() => renderer.update(React.createElement(Overlay, props)))
@@ -614,10 +619,10 @@ for (const is_dir of [false, true]) {
 }
 
 
-test('name input submits after 120ms and Chinese composition waits for commit', async t => {
+test('name input submits after 220ms and Chinese composition waits for commit', async t => {
   const h = await mount(t, { mode: 'name' })
   await h.type('RCS')
-  await h.advance(119)
+  await h.advance(219)
   assert.equal(h.requests.length, 0)
   await h.advance(1)
   assert.equal(h.requests.length, 1)
@@ -627,9 +632,32 @@ test('name input submits after 120ms and Chinese composition waits for commit', 
   assert.equal(h.requests.length, 1)
   await h.type('RCS曲线')
   await h.run(() => h.input().props.onCompositionEnd())
-  await h.advance(120)
+  await h.advance(220)
   assert.equal(h.requests.length, 2)
   assert.equal(h.requests[1].args[0], 'RCS曲线')
+})
+
+test('lightweight mode skips fsearchStatus polling and forwards system-folder toggle', async t => {
+  let toggled = null
+  let statusCalls = 0
+  const h = await mount(t, {
+    mode: 'name',
+    scope: 'global',
+    useLocalIndex: false,
+    includeSystemFiles: false,
+    onIncludeSystemFilesChange: v => { toggled = v },
+  }, {
+    fsearchStatus: async () => { statusCalls++; return { ready: true, full_disk_access: true } },
+  })
+  await h.advance(2000)
+  assert.equal(statusCalls, 0)
+  await h.type('libai')
+  await h.flush()
+  assert.equal(h.requests.length, 1)
+  assert.equal(h.requests[0].args[9], false)
+  assert.equal(h.requests[0].args[10], false)
+  await h.run(() => h.button('含系统目录').props.onClick())
+  assert.equal(toggled, true)
 })
 
 test('partial name results appear before completion and stale progress cannot replace the next query', async t => {
