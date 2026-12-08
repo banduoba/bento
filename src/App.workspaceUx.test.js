@@ -194,3 +194,29 @@ test('Pane defaults to Andy Matuschak stacked spines with full folder names and 
   await act(async () => toStacked.props.onClick())
   assert.deepEqual(styleChanges, ['top', 'stacked'])
 })
+
+test('bottom statusbar shows full clickable path of the focused pane and navigates to ancestor folders on click', async t => {
+  const h = await mountApp(t)
+  const tab0 = h.panes[0].props.pane.tabs[0].id
+  const tab1 = h.panes[1].props.pane.tabs[0].id
+  await h.run(() => h.panes[0].props.onNav(tab0, '/home/Documents/Projects/Bento'))
+  await h.run(() => h.panes[1].props.onNav(tab1, '/home/Downloads'))
+
+  const pathBar = () => h.root.findByProps({ 'aria-label': '当前文件夹路径' })
+  const segButtons = () => pathBar().findAll(n => n.type === 'button' && typeof n.props.className === 'string' && n.props.className.includes('sb-path-btn'))
+
+  // Pane 0 focused -> full path segments
+  assert.deepEqual(segButtons().map(b => b.props.title), ['/', '/home', '/home/Documents', '/home/Documents/Projects', '/home/Documents/Projects/Bento'])
+
+  // Switching focus to pane 1 updates bottom path bar immediately
+  await h.run(() => h.panes[1].props.onFocus(1))
+  assert.deepEqual(segButtons().map(b => b.props.title), ['/', '/home', '/home/Downloads'])
+
+  // Focus pane 0 again and click /home/Documents in the bottom path bar
+  await h.run(() => h.panes[0].props.onFocus(0))
+  const docsBtn = segButtons().find(b => b.props.title === '/home/Documents')
+  await h.run(() => docsBtn.props.onClick())
+  assert.equal(h.panes[0].props.pane.tabs[0].path, '/home/Documents')
+  assert.deepEqual(segButtons().map(b => b.props.title), ['/', '/home', '/home/Documents'])
+})
+

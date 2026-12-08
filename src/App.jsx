@@ -2549,7 +2549,11 @@ export default function App() {
         </div>
       </div>
 
-      <StatusBar path={focusedTab?.path || '/'} stats={stats[focusedTab?.id]} />
+      <StatusBar
+        path={focusedTab?.path || '/'}
+        stats={stats[focusedTab?.id]}
+        onNavigate={(targetPath) => focusedTab && nav(focusedTab.id, targetPath)}
+      />
       <ExtractionFeedback {...extraction} onCancel={extraction.cancel} onDismiss={extraction.dismiss}
         onSystemExtract={paths => nativeMenuAction(() => api.extractArchive(paths))}
         onLocate={path => {

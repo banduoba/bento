@@ -1445,19 +1445,72 @@ body.col-resizing, body.col-resizing * { cursor: col-resize !important; user-sel
   pointer-events: none;
 }
 
-/* ---------- 状态栏 ---------- */
+/* ---------- 状态栏（含底部可点击完整路径栏） ---------- */
 .statusbar {
   flex: none;
-  height: 26px;
+  height: 28px;
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 14px;
   padding: 0 12px;
   border-top: 1px solid var(--border-strong);
   background: linear-gradient(var(--status-glow), transparent), var(--titlebar-bg);
   box-shadow: inset 0 1px 0 var(--chrome-highlight);
   font-variant-numeric: tabular-nums;
   font-size: 11.5px;
+  color: var(--text-2);
+}
+.sb-pathbar {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  white-space: nowrap;
+}
+.sb-pathbar::-webkit-scrollbar { display: none; }
+.sb-path-seg {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+}
+.sb-path-sep {
+  color: var(--disabled-text);
+  margin: 0 2px;
+  font-size: 12px;
+  line-height: 1;
+  user-select: none;
+}
+.sb-path-btn {
+  border: none;
+  background: transparent;
+  color: var(--text-2);
+  font-size: 11.5px;
+  font-family: inherit;
+  height: 20px;
+  padding: 0 5px;
+  border-radius: 5px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.sb-path-btn svg { flex: none; opacity: 0.85; }
+.sb-path-btn:hover { background: var(--hover-bg); color: var(--text); }
+.sb-path-btn:hover svg { opacity: 1; }
+.sb-path-btn.current {
+  color: var(--text);
+  font-weight: 500;
+  cursor: default;
+}
+.sb-path-btn.current:hover { background: transparent; }
+.sb-meta {
+  flex: none;
+  white-space: nowrap;
   color: var(--text-2);
 }
 
