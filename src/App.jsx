@@ -2311,11 +2311,18 @@ export default function App() {
         </button>
         <TitlebarNavigation tab={focusedTab} shortcuts={cfg.shortcuts} onBack={navBack} onForward={navForward} />
         <div className="tb-title" title={focusedTab?.path}>{windowTitle}</div>
-        <div className="tb-center">
+        <div className="tb-right">
           <div className="layout-pick-wrap">
-            <button className="layout-btn" title="窗口布局" onClick={() => setLayoutPickerOpen((o) => !o)}>
+            <button
+              type="button"
+              className={`layout-btn${layoutPickerOpen ? ' on' : ''}`}
+              title="窗口布局"
+              aria-label="窗口布局"
+              aria-expanded={layoutPickerOpen}
+              onClick={() => setLayoutPickerOpen((o) => !o)}
+            >
               <MiniGrid preset={layoutPreset} />
-              <IconChevronDown size={13} />
+              <IconChevronDown size={11} />
             </button>
             {layoutPickerOpen && (
               <>
@@ -2335,36 +2342,35 @@ export default function App() {
               </>
             )}
           </div>
-        </div>
-        <div className="tb-right">
+          <span className="tb-sep" aria-hidden="true" />
           <button
             className={`iconbtn${cfg.alwaysOnTop ? ' on' : ''}`}
             title={`${cfg.alwaysOnTop ? '取消窗口置顶' : '窗口置顶'} (${shortcutLabel(cfg.shortcuts, 'window-pin')})`}
             aria-pressed={!!cfg.alwaysOnTop}
             onClick={() => setCfg((c) => ({ ...c, alwaysOnTop: !c.alwaysOnTop }))}
           >
-            <IconPin size={20} filled={!!cfg.alwaysOnTop} />
+            <IconPin size={18} filled={!!cfg.alwaysOnTop} />
           </button>
           <button
             className="iconbtn"
             title={`聚焦搜索 (${shortcutLabel(cfg.shortcuts, 'search-open')})`}
             onClick={() => setSearchOpen(true)}
           >
-            <IconSearch size={20} />
+            <IconSearch size={18} />
           </button>
           <button
             className="iconbtn"
             title={`${cfg.showHidden ? '隐藏隐藏文件' : '显示隐藏文件'} (${shortcutLabel(cfg.shortcuts, 'view-show-hidden')})`}
             onClick={() => setCfg((c) => ({ ...c, showHidden: !c.showHidden }))}
           >
-            {cfg.showHidden ? <IconEye size={20} /> : <IconEyeOff size={20} />}
+            {cfg.showHidden ? <IconEye size={18} /> : <IconEyeOff size={18} />}
           </button>
           <button
             className="iconbtn"
             title="设置"
             onClick={() => setSettingsOpen(true)}
           >
-            <IconSettings size={20} />
+            <IconSettings size={18} />
           </button>
         </div>
       </div>
