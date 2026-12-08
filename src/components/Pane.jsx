@@ -15,7 +15,7 @@ import { applyDirDelta, normalizeFsChanges } from '../fsApply'
 import { applyOverlay, nextLoadRequestId, noteDelta, reduceLoadBatches, shouldRestartLoad } from '../dirLoad'
 import { fmtSize, fmtDate, basename, parentPath, labelOf, makeMatcher, copyText, kindOf, splitName } from '../format'
 import { COL_MIN, COL_MAX, DEFAULT_COLS, applyColVars, fitColumns, normalizeCols, normalizeVis } from '../columns'
-import { IconCheck, IconChevronLeft, IconChevronRight, IconCopy, IconFolder, IconSearch } from '../icons'
+import { IconCheck, IconChevronLeft, IconChevronRight, IconCopy, IconFolder, IconSearch, IconTabStacked, IconTabTop } from '../icons'
 import FileIcon from './FileIcon'
 import InlineRename from './InlineRename'
 import ContextMenu from './ContextMenu'
@@ -46,6 +46,8 @@ export default function Pane({
   viewMode = 'list',
   home,
   cfg,
+  tabStyle = 'stacked',
+  onTabStyleChange,
   focused,
   selection,
   filter,
@@ -217,16 +219,58 @@ export default function Pane({
   }
 
   // ---------- 列：宽度可拖动、可勾选显示、窗格太窄自动隐藏次要列（松手后按当前文件夹记住） ----------
+  const isStacked = tabStyle !== 'top'
   const colsInnerRef = useRef(null)
   const paneElRef = useRef(null)
+  const stackMainRef = useRef(null)
   const [paneW, setPaneW] = useState(0)
   useLayoutEffect(() => {
-    const el = paneElRef.current
+    const el = (isStacked && stackMainRef.current) || paneElRef.current
     if (!el) return
     const ro = new ResizeObserver(([e]) => setPaneW(Math.round(e.contentRect.width)))
     ro.observe(el)
     return () => ro.disconnect()
-  }, [])
+  }, [isStacked])
+  const prevTabIdxRef = useRef(pane.active)
+  const [flipAnim, setFlipAnim] = useState(null)
+  useEffect(() => {
+    const prev = prevTabIdxRef.current
+    prevTabIdxRef.current = pane.active
+    if (isStacked && prev !== pane.active) {
+      setFlipAnim((cur) => ({ dir: pane.active > prev ? 'right' : 'left', seq: (cur?.seq || 0) + 1 }))
+    }
+  }, [pane.active, isStacked])
+  const flipLockRef = useRef(0)
+  const stepStackedTab = (delta) => {
+    if (pane.tabs.length <= 1) return false
+    const next = Math.max(0, Math.min(pane.tabs.length - 1, pane.active + delta))
+    if (next === pane.active) return false
+    onFocus(index)
+    onSwitchTab(index, next)
+    return true
+  }
+  const onSpineWheel = (e) => {
+    if (pane.tabs.length <= 1) return
+    const primary = Math.abs(e.deltaX) >= Math.abs(e.deltaY) ? e.deltaX : e.deltaY
+    if (Math.abs(primary) < 8) return
+    e.preventDefault()
+    e.stopPropagation()
+    const now = Date.now()
+    if (now - flipLockRef.current < 220) return
+    if (stepStackedTab(primary > 0 ? 1 : -1)) flipLockRef.current = now
+  }
+  const onStackMainWheel = (e) => {
+    if (!isStacked || pane.tabs.length <= 1 || viewMode === 'columns') return
+    if (Math.abs(e.deltaX) < 24 || Math.abs(e.deltaX) <= Math.abs(e.deltaY) * 1.4) return
+    const scroller = e.target?.closest?.('.rows, .crumbs, .icon-view')
+    if (scroller && scroller.scrollWidth > scroller.clientWidth + 2) return
+    const now = Date.now()
+    if (now - flipLockRef.current < 280) return
+    if (stepStackedTab(e.deltaX > 0 ? 1 : -1)) {
+      e.preventDefault()
+      flipLockRef.current = now
+    }
+  }
   const shownCols = fitColumns(normalizeVis(pane.colVisible), normalizeCols(pane.colWidths), paneW)
   const shownKey = shownCols.join(',')
   // 列模板写成该窗格根元素上的 CSS 变量；每个窗格各存各的（pane.colWidths / pane.colVisible）
@@ -1325,69 +1369,72 @@ export default function Pane({
     reveal: visibleReveal, onRevealDone, sortEntries: list => sortEntries(list, tab.sortKey, tab.sortDir),
   }
 
-  return (
-    <section
-      ref={paneElRef}
-      style={{ gridArea: area, '--list-row-height': `${LIST_ROW_HEIGHT}px` }}
-      data-tab-id={tab.id}
-      className={`pane${focused ? ' focused' : ''}${flash ? ' flash' : ''}${dropTarget === 'bg' ? ' drop-hover' : ''}`}
-      onFocusCapture={() => onFocus(index)}
-      onMouseDown={() => onFocus(index)}
-      onContextMenu={(e) => {
-        e.preventDefault()
-        onBlankMenu(tab.id, e.clientX, e.clientY, e.target?.closest?.('[data-column-path]')?.dataset.columnPath)
-      }}
-      onDragOver={(e) => {
-        if (internalDrag(e)) {
+  const leftSpines = isStacked ? pane.tabs.slice(0, pane.active).map((t, idx) => ({ t, k: idx })) : []
+  const rightSpines = isStacked ? pane.tabs.slice(pane.active + 1).map((t, idx) => ({ t, k: pane.active + 1 + idx })) : []
+  const renderSpine = ({ t, k }, side) => {
+    const label = labelOf(t.path, home)
+    return (
+      <div
+        key={t.id}
+        role="tab"
+        aria-selected={false}
+        aria-label={`切换到文件夹 ${label}`}
+        data-dir="1"
+        data-path={t.path}
+        data-stack-spine={side}
+        className={`stack-spine stack-spine-${side}${dropTarget === t.path ? ' drop-target' : ''}`}
+        title={t.path}
+        onMouseDown={(e) => {
+          if (e.button === 1) {
+            e.preventDefault()
+            e.stopPropagation()
+            onCloseTab(t.id)
+          } else if (e.button === 0) {
+            e.stopPropagation()
+            onFocus(index)
+            onSwitchTab(index, k)
+          }
+        }}
+        onDoubleClick={(e) => e.stopPropagation()}
+        onContextMenu={(e) => {
           e.preventDefault()
-          e.dataTransfer.dropEffect = e.altKey ? 'copy' : 'move'
-        }
-      }}
-      onDrop={(e) => handleDrop(e, e.target?.closest?.('[data-column-path]')?.dataset.columnPath || tab.path)}
-    >
-      <div className="tabbar">
-        {pane.tabs.map((t, k) => (
-          <div
-            key={t.id}
-            className={`tab${k === pane.active ? ' on' : ''}`}
-            title={t.path}
-            onMouseDown={(e) => {
-              if (e.button === 1) {
-                e.preventDefault()
-                e.stopPropagation()
-                onCloseTab(t.id)
-              } else if (e.button === 0) {
-                onSwitchTab(index, k)
-              }
-            }}
-            onDoubleClick={(e) => e.stopPropagation()}
-            onContextMenu={(e) => {
-              e.preventDefault()
-              e.stopPropagation()
-              onTabMenu(t.id, e.clientX, e.clientY)
-            }}
-          >
-            <IconFolder size={13} />
-            <span className="tab-label">{labelOf(t.path, home)}</span>
-            <button
-              className="tab-close"
-              title={`关闭标签 (${shortcutLabel(cfg.shortcuts, 'file-close-tab')})`}
-              onMouseDown={(e) => e.stopPropagation()}
-              onClick={(e) => {
-                e.stopPropagation()
-                onCloseTab(t.id)
-              }}
-            >
-              ×
-            </button>
-          </div>
-        ))}
-        <button className="tab-new" title={`新建标签 (${shortcutLabel(cfg.shortcuts, 'file-new-tab')})`} onClick={() => onNewTab(index)}>
-          +
+          e.stopPropagation()
+          onTabMenu(t.id, e.clientX, e.clientY)
+        }}
+        onDragOver={(e) => {
+          if (internalDrag(e)) {
+            e.preventDefault()
+            e.stopPropagation()
+            e.dataTransfer.dropEffect = e.altKey ? 'copy' : 'move'
+            if (dropTarget !== t.path) setDropTarget(t.path)
+          }
+        }}
+        onDragLeave={(e) => {
+          if (!e.currentTarget.contains(e.relatedTarget) && dropTarget === t.path) setDropTarget(null)
+        }}
+        onDrop={(e) => handleDrop(e, t.path)}
+      >
+        <span className="stack-spine-icon"><IconFolder size={13} /></span>
+        <span className="stack-spine-label">{label}</span>
+        <button
+          type="button"
+          className="stack-spine-close"
+          title={`关闭标签 (${shortcutLabel(cfg.shortcuts, 'file-close-tab')})`}
+          aria-label={`关闭 ${label}`}
+          onMouseDown={(e) => e.stopPropagation()}
+          onClick={(e) => {
+            e.stopPropagation()
+            onCloseTab(t.id)
+          }}
+        >
+          ×
         </button>
-        <div className="tab-rest" onDoubleClick={() => onNewTab(index)} />
       </div>
+    )
+  }
 
+  const paneBody = (
+    <>
       <div className="pane-head">
         <div className="navbtns">
           <button title={`后退 (${shortcutLabel(cfg.shortcuts, 'go-back')})`} disabled={tab.hi <= 0} onClick={() => onBack(tab.id)}>
@@ -1570,6 +1617,61 @@ export default function Pane({
             }}
           />
         </div>}
+        {editingPath == null && isStacked && (
+          <div className="stack-controls" onWheel={onSpineWheel}>
+            {pane.tabs.length > 1 && (
+              <div className="stack-pager" role="group" aria-label="切换堆叠文件夹">
+                <button
+                  type="button"
+                  className="stack-pager-btn"
+                  title="上一文件夹"
+                  aria-label="上一文件夹"
+                  disabled={pane.active <= 0}
+                  onMouseDown={(e) => e.stopPropagation()}
+                  onClick={() => stepStackedTab(-1)}
+                >
+                  <IconChevronLeft size={13} />
+                </button>
+                <span className="stack-counter" title={`当前第 ${pane.active + 1} 个，共 ${pane.tabs.length} 个文件夹（可滚轮翻页）`}>
+                  {pane.active + 1}/{pane.tabs.length}
+                </span>
+                <button
+                  type="button"
+                  className="stack-pager-btn"
+                  title="下一文件夹"
+                  aria-label="下一文件夹"
+                  disabled={pane.active >= pane.tabs.length - 1}
+                  onMouseDown={(e) => e.stopPropagation()}
+                  onClick={() => stepStackedTab(1)}
+                >
+                  <IconChevronRight size={13} />
+                </button>
+              </div>
+            )}
+            <button
+              type="button"
+              className="iconbtn stack-btn"
+              title={`新建标签 (${shortcutLabel(cfg.shortcuts, 'file-new-tab')})`}
+              aria-label="新建标签"
+              onMouseDown={(e) => e.stopPropagation()}
+              onClick={() => onNewTab(index)}
+            >
+              +
+            </button>
+            {onTabStyleChange && (
+              <button
+                type="button"
+                className="iconbtn stack-btn"
+                title="切换为顶部标签栏"
+                aria-label="切换为顶部标签栏"
+                onMouseDown={(e) => e.stopPropagation()}
+                onClick={() => onTabStyleChange('top')}
+              >
+                <IconTabTop size={15} />
+              </button>
+            )}
+          </div>
+        )}
       </div>
 
       {viewMode === 'list' && <div className="cols" onContextMenu={(e) => {
@@ -1762,6 +1864,110 @@ export default function Pane({
           </div>
         )}
       </div>}
+    </>
+  )
+
+  return (
+    <section
+      ref={paneElRef}
+      style={{ gridArea: area, '--list-row-height': `${LIST_ROW_HEIGHT}px` }}
+      data-tab-id={tab.id}
+      data-tab-style={isStacked ? 'stacked' : 'top'}
+      className={`pane${isStacked ? ' pane-stacked' : ''}${focused ? ' focused' : ''}${flash ? ' flash' : ''}${dropTarget === 'bg' ? ' drop-hover' : ''}`}
+      onFocusCapture={() => onFocus(index)}
+      onMouseDown={() => onFocus(index)}
+      onContextMenu={(e) => {
+        e.preventDefault()
+        onBlankMenu(tab.id, e.clientX, e.clientY, e.target?.closest?.('[data-column-path]')?.dataset.columnPath)
+      }}
+      onDragOver={(e) => {
+        if (internalDrag(e)) {
+          e.preventDefault()
+          e.dataTransfer.dropEffect = e.altKey ? 'copy' : 'move'
+        }
+      }}
+      onDrop={(e) => handleDrop(e, e.target?.closest?.('[data-column-path]')?.dataset.columnPath || tab.path)}
+    >
+      {isStacked ? (
+        <div className="pane-stack-shell">
+          {leftSpines.length > 0 && (
+            <div className="stack-spines stack-spines-left" role="tablist" aria-label="左侧已打开文件夹" onWheel={onSpineWheel}>
+              {leftSpines.map((item) => renderSpine(item, 'left'))}
+            </div>
+          )}
+          <div
+            ref={stackMainRef}
+            className={`pane-stack-main${leftSpines.length ? ' has-left-spines' : ''}${rightSpines.length ? ' has-right-spines' : ''}${flipAnim ? ` stack-flip-${flipAnim.dir}` : ''}`}
+            onWheel={onStackMainWheel}
+            onAnimationEnd={() => setFlipAnim(null)}
+          >
+            {paneBody}
+          </div>
+          {rightSpines.length > 0 && (
+            <div className="stack-spines stack-spines-right" role="tablist" aria-label="右侧已打开文件夹" onWheel={onSpineWheel}>
+              {rightSpines.map((item) => renderSpine(item, 'right'))}
+            </div>
+          )}
+        </div>
+      ) : (
+        <>
+          <div className="tabbar">
+            {pane.tabs.map((t, k) => (
+              <div
+                key={t.id}
+                className={`tab${k === pane.active ? ' on' : ''}`}
+                title={t.path}
+                onMouseDown={(e) => {
+                  if (e.button === 1) {
+                    e.preventDefault()
+                    e.stopPropagation()
+                    onCloseTab(t.id)
+                  } else if (e.button === 0) {
+                    onSwitchTab(index, k)
+                  }
+                }}
+                onDoubleClick={(e) => e.stopPropagation()}
+                onContextMenu={(e) => {
+                  e.preventDefault()
+                  e.stopPropagation()
+                  onTabMenu(t.id, e.clientX, e.clientY)
+                }}
+              >
+                <IconFolder size={13} />
+                <span className="tab-label">{labelOf(t.path, home)}</span>
+                <button
+                  className="tab-close"
+                  title={`关闭标签 (${shortcutLabel(cfg.shortcuts, 'file-close-tab')})`}
+                  onMouseDown={(e) => e.stopPropagation()}
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    onCloseTab(t.id)
+                  }}
+                >
+                  ×
+                </button>
+              </div>
+            ))}
+            <button className="tab-new" title={`新建标签 (${shortcutLabel(cfg.shortcuts, 'file-new-tab')})`} onClick={() => onNewTab(index)}>
+              +
+            </button>
+            <div className="tab-rest" onDoubleClick={() => onNewTab(index)} />
+            {onTabStyleChange && (
+              <button
+                type="button"
+                className="tab-style-btn"
+                title="切换为侧边堆叠样式"
+                aria-label="切换为侧边堆叠样式"
+                onMouseDown={(e) => e.stopPropagation()}
+                onClick={() => onTabStyleChange('stacked')}
+              >
+                <IconTabStacked size={14} />
+              </button>
+            )}
+          </div>
+          {paneBody}
+        </>
+      )}
       {moreMenu && (
         <div
           className="crumb-more-menu"

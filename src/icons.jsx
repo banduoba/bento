@@ -49,6 +49,26 @@ export const IconLayout2 = (p) => (
 export const IconLayout4 = (p) => (
   <svg {...S(p)}><rect x="4" y="4" width="16" height="16" rx="2" /><path d="M12 4v16M4 12h16" /></svg>
 )
+export const IconSidebar = (p) => (
+  <svg {...S(p)}>
+    <rect x="3" y="4.5" width="18" height="15" rx="2.5" />
+    {p.open && <rect x="3" y="4.5" width="6" height="15" rx="2" fill="currentColor" fillOpacity="0.18" stroke="none" />}
+    <path d="M9 4.5v15" />
+    <path d="M5.5 8.5h1.5M5.5 11.5h1.5" />
+  </svg>
+)
+export const IconTabStacked = (p) => (
+  <svg {...S(p)}>
+    <rect x="3" y="4.5" width="18" height="15" rx="2" />
+    <path d="M7.5 4.5v15M16.5 4.5v15" />
+  </svg>
+)
+export const IconTabTop = (p) => (
+  <svg {...S(p)}>
+    <rect x="3" y="4.5" width="18" height="15" rx="2" />
+    <path d="M3 9.5h18M9 4.5v5M15 4.5v5" />
+  </svg>
+)
 export const IconDrive = (p) => (
   <svg {...S(p)}><rect x="3" y="8" width="18" height="8" rx="2" /><path d="M17 12h.01" /></svg>
 )

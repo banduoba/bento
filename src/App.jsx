@@ -47,7 +47,7 @@ import ExtractionFeedback from './components/ExtractionFeedback'
 import ZipDialog, { normalizeZipPrefs, levelOf } from './components/ZipDialog'
 import SettingsDialog from './components/SettingsDialog'
 import SearchOverlay from './components/SearchOverlay'
-import { IconEye, IconEyeOff, IconSearch, IconChevronDown, IconSettings, IconPin } from './icons'
+import { IconEye, IconEyeOff, IconSearch, IconChevronDown, IconSettings, IconPin, IconSidebar } from './icons'
 import {
   listIndexAfterKey,
   normalizeEnterAction,
@@ -106,6 +106,7 @@ function sanitizeConfig(saved, home) {
     showHidden: !!saved.showHidden,
     showSidebar: saved.showSidebar !== false,
     sidebarWidth: normalizeSidebarWidth(saved.sidebarWidth),
+    tabStyle: saved.tabStyle === 'top' ? 'top' : 'stacked',
     autoRefresh: saved.autoRefresh !== false,
     alwaysOnTop: saved.alwaysOnTop === true,
     enterAction: normalizeEnterAction(saved.enterAction),
@@ -862,10 +863,10 @@ export default function App() {
       if (!paneEl) return null
       const base = paneDestination(paneEl)
       if (!base) return null
-      const row = hit.closest('.row[data-dir], .icon-item[data-dir], .column-item[data-dir]')
+      const row = hit.closest('.row[data-dir], .icon-item[data-dir], .column-item[data-dir], .stack-spine[data-dir]')
       const column = hit.closest('[data-column-path]')
       const dest = row ? row.dataset.path : column?.dataset.columnPath || base
-      const label = row ? row.querySelector('.name, .view-file-name')?.textContent || basename(dest) : basename(dest) || dest
+      const label = row ? row.querySelector('.name, .view-file-name, .stack-spine-label')?.textContent || basename(dest) : basename(dest) || dest
       if (paths?.length) {
         // 不能拖进自己/自己的子目录；全部本来就在目标目录里则无事可做
         if (paths.some((p) => dest === p || dest.startsWith(p + '/'))) return null
@@ -1558,9 +1559,65 @@ export default function App() {
       finishFileOperation()
     }
   }
-  const newFolder = (tabId, directory) => {
-    const dest = directory || workingDirectory(tabId)
-    if (dest) createItem(tabId, 'makeDirWithReceipt', [dest], true)
+  const newFolder = async (tabId, directory, explicitPaths) => {
+    const raw = explicitPaths !== undefined ? explicitPaths : orderedPaths(tabId)
+    const sourceParent = raw.length ? parentPath(raw[0]) : null
+    const dest = directory
+      || (raw.length >= 2 && sourceParent && raw.every(p => parentPath(p) === sourceParent)
+        ? sourceParent
+        : workingDirectory(tabId))
+    if (!dest) return
+    const candidates = raw.filter(p => typeof p === 'string' && p && p !== dest && !dest.startsWith(`${p}/`))
+    if (candidates.length < 2) {
+      createItem(tabId, 'makeDirWithReceipt', [dest], true)
+      return
+    }
+    const boundary = undoBoundary()
+    beginFileOperation()
+    const affected = new Set([dest, ...candidates.map(parentPath)])
+    try {
+      const receipt = await api.makeDirWithReceipt(dest)
+      if (!receipt?.path) {
+        invalidateUndo(boundary)
+        return
+      }
+      affected.add(receipt.path)
+      const dirItem = { dest: receipt.path, identity: receipt.identity }
+      const moveResults = await api.moveItems(candidates, receipt.path)
+      const items = moveResults || []
+      const ok = items.filter(r => r.ok)
+      const knownMoves = ok.filter(identified)
+      for (const r of items) {
+        for (const d of r.affectedDirectories || []) affected.add(d)
+        if (r.dest) affected.add(parentPath(r.dest))
+      }
+      const movedSources = ok.filter(r => r.dest !== r.source).map(r => r.source)
+      if (movedSources.length) releasePaths(movedSources)
+      const allMoved = items.length === candidates.length
+        && !items.some(r => !r.ok && !(r.cancelled && r.unchanged))
+        && knownMoves.length === ok.length
+      if (identified(dirItem) && allMoved) {
+        const undoMoves = knownMoves.length ? restoreUndo(knownMoves) : null
+        const undoDir = trashUndo([dirItem])
+        pushUndo(async () => {
+          if (undoMoves) await undoMoves()
+          await undoDir()
+        }, [...affected])
+      } else {
+        invalidateUndo(boundary)
+        if (knownMoves.length) pushUndo(restoreUndo(knownMoves), [...affected])
+      }
+      reportErrors(items)
+      setHistoryRequest(tabId, null)
+      setSel(s => ({ ...s, [tabId]: new Set([receipt.path]) }))
+      setRenaming({ tabId, path: receipt.path, value: basename(receipt.path), selectAll: true })
+    } catch (e) {
+      invalidateUndo(boundary)
+      alert(String(e))
+    } finally {
+      refreshDirectories([...affected])
+      finishFileOperation()
+    }
   }
   const newFile = (tabId, kind, directory) => {
     const dest = directory || workingDirectory(tabId)
@@ -1662,17 +1719,45 @@ export default function App() {
     const canExtract = filesOnly && paths.every(path => EXTRACTABLE_EXTENSIONS.has(basename(path).split('.').pop().toLowerCase()))
     const previewPath = !entry.is_dir ? entry.path : paths.find(path => entries.has(path) && !entries.get(path).is_dir)
     const previewDir = locateTab(tabId)?.path || parentDir
+    const otherPanes = cfg.panes.slice(0, visibleCount)
+      .map((pane, j) => ({ pane, j, tab: pane.tabs[pane.active] || pane.tabs[0] }))
+      .filter(({ j, tab }) => j !== pi && tab)
     const paneOpenItems = entry.is_dir && paths.length === 1
-      ? cfg.panes.slice(0, visibleCount).map((pane, j) => ({ pane, j })).filter(({ j }) => j !== pi)
-          .flatMap(({ pane, j }) => {
-            const tab = pane.tabs[pane.active] || pane.tabs[0]
-            return tab ? [{ label: `${paneName(cfg.layout, j)}窗格`, action: () => {
-              nav(tab.id, entry.path)
-              setFocused(j)
-              triggerFlash(j)
-            } }] : []
-          })
+      ? otherPanes.map(({ j, tab }) => ({
+          label: `${paneName(cfg.layout, j)}窗格`,
+          action: () => {
+            nav(tab.id, entry.path)
+            setFocused(j)
+            triggerFlash(j)
+          },
+        }))
       : []
+    const validPaneDest = (targetDir) =>
+      !!targetDir && !paths.some(p => p === targetDir || targetDir.startsWith(`${p}/`))
+    const paneMoveItems = otherPanes.flatMap(({ j, tab }) => {
+      const targetDir = workingDirectory(tab.id) || tab.path
+      if (!validPaneDest(targetDir) || paths.every(p => parentPath(p) === targetDir)) return []
+      return [{
+        label: `${paneName(cfg.layout, j)}窗格 (${labelOf(targetDir, home)})`,
+        title: targetDir,
+        action: () => {
+          triggerFlash(j)
+          moveInto(targetDir, paths, tab.id)
+        },
+      }]
+    })
+    const paneCopyItems = otherPanes.flatMap(({ j, tab }) => {
+      const targetDir = workingDirectory(tab.id) || tab.path
+      if (!validPaneDest(targetDir)) return []
+      return [{
+        label: `${paneName(cfg.layout, j)}窗格 (${labelOf(targetDir, home)})`,
+        title: targetDir,
+        action: () => {
+          triggerFlash(j)
+          transferInto(targetDir, paths, 'copy', undefined, tab.id)
+        },
+      }]
+    })
     const buildItems = (discovered, list, appsError) => [
       { label: '打开', shortcut: shortcutLabel(cfg.shortcuts, 'file-open'), action: () => paths.length === 1 ? openEntry(tabId, entry)
         : nativeMenuAction(() => Promise.all(paths.map(path => api.openPath(path)))) },
@@ -1685,6 +1770,8 @@ export default function App() {
       { label: '拷贝', shortcut: '⌘C', action: () => doCopyCut(tabId, 'copy', paths) },
       { label: '剪切', shortcut: '⌘X', action: () => doCopyCut(tabId, 'move', paths) },
       { label: '粘贴项目', shortcut: '⌘V', action: () => doPaste(tabId, parentDir) },
+      paneMoveItems.length ? { label: '移动到其他窗格', children: paneMoveItems } : null,
+      paneCopyItems.length ? { label: '复制到其他窗格', children: paneCopyItems } : null,
       { sep: true },
       { label: paths.length > 1 ? `重新命名 ${paths.length} 个项目…` : '重新命名',
         shortcut: normalizeEnterAction(cfg?.enterAction) === 'open' ? shortcutLabel(cfg.shortcuts, 'file-rename') : '↩ / ' + shortcutLabel(cfg.shortcuts, 'file-rename'),
@@ -1693,7 +1780,7 @@ export default function App() {
       ...zipMenuItems(paths, parentDir, entry, tabId),
       { label: '移到废纸篓', danger: true, shortcut: shortcutLabel(cfg.shortcuts, 'file-trash'), action: () => doTrash(tabId, paths) },
       { sep: true },
-      { label: '新建文件夹', shortcut: shortcutLabel(cfg.shortcuts, 'file-new-folder'), action: () => newFolder(tabId, parentDir) },
+      { label: paths.length > 1 ? `用所选项目新建文件夹 (${paths.length})` : '新建文件夹', shortcut: shortcutLabel(cfg.shortcuts, 'file-new-folder'), action: () => newFolder(tabId, parentDir, paths) },
       { label: '新建', children: newFileItems(tabId, list, parentDir) },
       ...folderDisplayItems(parentDir),
       { sep: true },
@@ -1840,7 +1927,7 @@ export default function App() {
   const blankItems = (tabId, list, directory) => {
     const path = directory || workingDirectory(tabId)
     return [
-      { label: '新建文件夹', shortcut: shortcutLabel(cfg.shortcuts, 'file-new-folder'), action: () => newFolder(tabId, path) },
+      { label: '新建文件夹', shortcut: shortcutLabel(cfg.shortcuts, 'file-new-folder'), action: () => newFolder(tabId, path, []) },
       { label: '新建', children: newFileItems(tabId, list, path) },
       {
         label: '将当前文件夹添加到书签',
@@ -1885,6 +1972,11 @@ export default function App() {
         { label: '新建标签', shortcut: shortcutLabel(cfg.shortcuts, 'file-new-tab'), action: () => newTab(paneIndexOf(tabId)) },
         { label: '关闭标签', shortcut: shortcutLabel(cfg.shortcuts, 'file-close-tab'), action: () => closeTabOf(tabId) },
         { label: '关闭其他标签', action: () => closeOtherTabs(tabId) },
+        { sep: true },
+        {
+          label: cfg.tabStyle === 'top' ? '切换为侧边堆叠样式' : '切换为顶部标签栏',
+          action: () => setCfg((c) => ({ ...c, tabStyle: c.tabStyle === 'top' ? 'stacked' : 'top' })),
+        },
       ],
     })
 
@@ -2206,6 +2298,17 @@ export default function App() {
       {recoveryNotice && <div role="alert">{recoveryNotice} <button onClick={() => setRecoveryNotice(null)}>知道了</button></div>}
       {saveError && <div role="alert">保存失败：{saveError} <button onClick={() => flushPersistence().catch(error => setSaveError(String(error)))}>重试保存</button></div>}
       <div className="titlebar" onMouseDown={titlebarMouseDown}>
+        <button
+          type="button"
+          className={`iconbtn tb-sidebar-btn${cfg.showSidebar ? ' on' : ''}`}
+          aria-label={cfg.showSidebar ? '隐藏侧边栏' : '显示侧边栏'}
+          aria-pressed={!!cfg.showSidebar}
+          title={`${cfg.showSidebar ? '隐藏侧边栏' : '显示侧边栏'} (${shortcutLabel(cfg.shortcuts, 'view-sidebar')})`}
+          onMouseDown={(e) => e.stopPropagation()}
+          onClick={() => setCfg((c) => ({ ...c, showSidebar: !c.showSidebar }))}
+        >
+          <IconSidebar size={18} open={!!cfg.showSidebar} />
+        </button>
         <TitlebarNavigation tab={focusedTab} shortcuts={cfg.shortcuts} onBack={navBack} onForward={navForward} />
         <div className="tb-title" title={focusedTab?.path}>{windowTitle}</div>
         <div className="tb-center">
@@ -2331,6 +2434,8 @@ export default function App() {
               viewMode={viewForPath(cfg.viewSettings, keyFor(p.tabs[p.active]?.path)).mode}
               home={home}
               cfg={cfg}
+              tabStyle={cfg.tabStyle === 'top' ? 'top' : 'stacked'}
+              onTabStyleChange={(tabStyle) => setCfg((c) => ({ ...c, tabStyle }))}
               focused={i === focusIdx}
               selection={sel[p.tabs[p.active]?.id] || EMPTY_SELECTION}
               filter={filters[p.tabs[p.active]?.id] || ''}
@@ -2513,6 +2618,10 @@ export default function App() {
         onChange={(paths) => setCfg((c) => ({ ...c, searchPaths: paths }))}
         showHidden={cfg.showHidden}
         onShowHiddenChange={(showHidden) => setCfg((c) => ({ ...c, showHidden }))}
+        showSidebar={cfg.showSidebar}
+        onShowSidebarChange={(showSidebar) => setCfg((c) => ({ ...c, showSidebar }))}
+        tabStyle={cfg.tabStyle === 'top' ? 'top' : 'stacked'}
+        onTabStyleChange={(tabStyle) => setCfg((c) => ({ ...c, tabStyle }))}
         autoRefresh={cfg.autoRefresh !== false}
         onAutoRefreshChange={(autoRefresh) => {
           setCfg((c) => ({ ...c, autoRefresh }))

@@ -12,7 +12,7 @@ export const SHORTCUT_COMMANDS = [
  ['file-trash','移到废纸篓',['Meta+Backspace']], ['quick-look','快速查看',['Space']],
  ['view-icons','图标视图',['Meta+Digit1']], ['view-list','列表视图',['Meta+Digit2']],
  ['view-columns','分栏视图',['Meta+Digit3']], ['view-show-hidden','显示隐藏文件',['Meta+Shift+Period']],
- ['view-sidebar','显示侧边栏',['Meta+Alt+KeyS']], ['window-pin','窗口置顶',['Meta+Alt+KeyT']],
+ ['view-sidebar','显示侧边栏',['Meta+KeyS','Meta+Alt+KeyS']], ['window-pin','窗口置顶',['Meta+Alt+KeyT']],
 ].map(([id,label,keys])=>({id,label,keys}))
 const ids = new Set(SHORTCUT_COMMANDS.map(c=>c.id))
 const modifiers = ['Meta','Control','Alt','Shift']

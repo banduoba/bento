@@ -4,7 +4,7 @@ import { api, hasTauri } from '../api'
 import AboutSection from './AboutSection'
 import ShortcutSettings from './ShortcutSettings'
 import SettingsIcon from './SettingsIcon'
-import { IconLayout1, IconLayout2, IconLayout4 } from '../icons'
+import { IconLayout1, IconLayout2, IconLayout4, IconTabStacked, IconTabTop } from '../icons'
 import { shortcutLabel } from '../keyBindings'
 import useDialogFocus, { isComposingKey } from './useDialogFocus'
 
@@ -23,7 +23,7 @@ const SECTIONS = [
  */
 export default function SettingsDialog({
   analyticsEnabled, onAnalyticsEnabledChange, analyticsPersistenceError, shortcuts = {}, onShortcutsChange,
-  open: visible, searchPaths, onChange, useLocalIndex = true, onUseLocalIndexChange, useContentIndex = false, onUseContentIndexChange, includeSystemFiles = false, onIncludeSystemFilesChange, showHidden, onShowHiddenChange, autoRefresh, onAutoRefreshChange, layout, onLayoutChange, enterAction, onEnterActionChange, onExportSettings, onImportSettings, onRebuildIndex, onClose,
+  open: visible, searchPaths, onChange, useLocalIndex = true, onUseLocalIndexChange, useContentIndex = false, onUseContentIndexChange, includeSystemFiles = false, onIncludeSystemFilesChange, showHidden, onShowHiddenChange, showSidebar = true, onShowSidebarChange, tabStyle = 'stacked', onTabStyleChange, autoRefresh, onAutoRefreshChange, layout, onLayoutChange, enterAction, onEnterActionChange, onExportSettings, onImportSettings, onRebuildIndex, onClose,
 }) {
   const [busy, setBusy] = useState(false)
   const [indexStatus, setIndexStatus] = useState(null)
@@ -331,6 +331,31 @@ export default function SettingsDialog({
                     ))}
                   </div>
                 </div>
+                {onTabStyleChange && <div className="settings-option">
+                  <div className="settings-label">
+                    <div className="settings-option-title" id="settings-tabstyle-title">多文件夹标签样式</div>
+                    <p id="settings-tabstyle-description">侧边堆叠：在窗格左右边缘竖向展示完整文件夹名称，支持点击或左右滑动翻页；也可切换回经典顶部标签栏。</p>
+                  </div>
+                  <div className="settings-segments" role="group" aria-labelledby="settings-tabstyle-title" aria-describedby="settings-tabstyle-description">
+                    {[['stacked', '侧边堆叠', IconTabStacked], ['top', '顶部标签', IconTabTop]].map(([id, label, TabIcon]) => (
+                      <button key={id} type="button" className="seg-btn" aria-pressed={tabStyle === id}
+                        onClick={() => onTabStyleChange(id)}>
+                        <TabIcon size={14} /><span>{label}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>}
+                {onShowSidebarChange && <div className="settings-option">
+                  <div className="settings-label">
+                    <div className="settings-option-title" id="settings-sidebar-title">显示左侧边栏</div>
+                    <p id="settings-sidebar-description">也可点击标题栏最左侧按钮，或按 {shortcutLabel(shortcuts, 'view-sidebar')} 快速打开与隐藏。</p>
+                  </div>
+                  <button className="settings-toggle" role="switch" aria-checked={showSidebar}
+                    aria-labelledby="settings-sidebar-title" aria-describedby="settings-sidebar-description"
+                    onClick={() => onShowSidebarChange(!showSidebar)}>
+                    <span />
+                  </button>
+                </div>}
               </div>
             </section>}
             {section === 'permission' && (
