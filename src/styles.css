@@ -1313,6 +1313,9 @@ body.col-resizing, body.col-resizing * { cursor: col-resize !important; user-sel
   margin: 4px 6px;
 }
 
+/* 原生 macOS 菜单悬停需 0ms 瞬时切换，取消全局 button 过渡避免相邻菜单项拖尾重影 */
+.menu-item, .menu-item .sc, .menu-color { transition: none; }
+
 button { font-family: inherit; }
 
 /* 仅过渡视觉属性，避免影响虚拟列表的定位与滚动。行的 transform 由虚拟列表占用，不能放进过渡。 */

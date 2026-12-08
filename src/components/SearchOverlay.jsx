@@ -112,6 +112,7 @@ export default function SearchOverlay({
   root,
   showHidden,
   useLocalIndex = true,
+  useContentIndex = false,
   includeSystemFiles = false,
   onIncludeSystemFilesChange,
   searchPaths,
@@ -233,7 +234,7 @@ export default function SearchOverlay({
           setResults(partial.items)
           setResponse(partial)
           setElapsed(Math.round(performance.now() - t0))
-        }, useLocalIndex, includeSystemFiles)
+        }, useLocalIndex, includeSystemFiles, useContentIndex)
         settled = true
         if (tokenRef.current !== token) return
         setResults(r.items)
@@ -255,7 +256,7 @@ export default function SearchOverlay({
       ++tokenRef.current
       cancel()
     }
-  }, [open, query, scope, root, showHidden, searchPaths, mode, format, retry, composing, useLocalIndex, includeSystemFiles])
+  }, [open, query, scope, root, showHidden, searchPaths, mode, format, retry, composing, useLocalIndex, useContentIndex, includeSystemFiles])
 
   // 预览加载完成后滚动到第一处命中
   useEffect(() => {

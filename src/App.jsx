@@ -2457,7 +2457,8 @@ export default function App() {
         open={searchOpen}
         root={focusedTab?.path || home}
         showHidden={cfg.showHidden}
-        useLocalIndex={!!cfg.useLocalIndex}
+        useLocalIndex={cfg.useLocalIndex !== false}
+        useContentIndex={!!cfg.useContentIndex}
         includeSystemFiles={!!cfg.includeSystemFiles}
         onIncludeSystemFilesChange={(v) => setCfg((c) => ({ ...c, includeSystemFiles: v }))}
           scope={cfg.searchPrefs?.scope || 'global'}
@@ -2484,8 +2485,13 @@ export default function App() {
       />
       <SettingsDialog
         open={settingsOpen}
-        useLocalIndex={!!cfg.useLocalIndex}
+        useLocalIndex={cfg.useLocalIndex !== false}
         onUseLocalIndexChange={(v) => setCfg((c) => ({ ...c, useLocalIndex: v }))}
+        useContentIndex={!!cfg.useContentIndex}
+        onUseContentIndexChange={(v) => {
+          setCfg((c) => ({ ...c, useContentIndex: v }))
+          api.setContentIndexEnabled?.(v)?.catch?.(() => {})
+        }}
         includeSystemFiles={!!cfg.includeSystemFiles}
         onIncludeSystemFilesChange={(v) => setCfg((c) => ({ ...c, includeSystemFiles: v }))}
         analyticsEnabled={analyticsEnabled}

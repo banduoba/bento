@@ -4,7 +4,7 @@ import { IconChevronRight } from '../icons'
 import FileIcon from './FileIcon'
 import { menuPosition, submenuPosition } from '../contextMenuPosition'
 
-function MenuButton({ item, onPick }) {
+function MenuButton({ item, onPick, onHover }) {
   return (
     <button
       type="button"
@@ -13,6 +13,7 @@ function MenuButton({ item, onPick }) {
       disabled={item.disabled}
       data-label={item.label}
       title={item.title || item.label}
+      onMouseEnter={onHover}
       onClick={() => onPick(item)}
     >
       {item.checked !== undefined && <span className="menu-check">{item.checked ? '✓' : ''}</span>}
@@ -27,7 +28,7 @@ function MenuButton({ item, onPick }) {
 
 function SubMenu({ items, onPick, onEnter, onLeave, anchorRef, rootRef }) {
   const ref = useRef(null)
-  const [box, setBox] = useState({ left: 8, top: 8 })
+  const [box, setBox] = useState(null)
 
   useLayoutEffect(() => {
     const place = () => {
@@ -46,31 +47,21 @@ function SubMenu({ items, onPick, onEnter, onLeave, anchorRef, rootRef }) {
     }
   }, [items, anchorRef, rootRef])
 
+  const style = box ? box : { left: 8, top: 8, visibility: 'hidden' }
   const content = (
-    <div ref={ref} className="menu submenu" style={box} role="menu"
+    <div ref={ref} className="menu submenu" style={style} role="menu"
       onMouseEnter={onEnter} onMouseLeave={onLeave} onMouseDown={(e) => e.stopPropagation()}>
-      <MenuItems items={items} onPick={onPick} rootRef={rootRef} />
+      <MenuItems items={items} onPick={onPick} rootRef={ref} />
     </div>
   )
   return createPortal(content, document.body)
 }
 
-function MenuBranch({ item, onPick, rootRef }) {
-  const [open, setOpen] = useState(false)
+function MenuBranch({ item, open, onOpen, onToggle, onScheduleClose, onPick, rootRef }) {
   const anchorRef = useRef(null)
-  const closeTimer = useRef(null)
-  const show = () => {
-    clearTimeout(closeTimer.current)
-    setOpen(true)
-  }
-  const hide = () => {
-    clearTimeout(closeTimer.current)
-    closeTimer.current = setTimeout(() => setOpen(false), 160)
-  }
-  useEffect(() => () => clearTimeout(closeTimer.current), [])
 
   return (
-    <div ref={anchorRef} className={`menu-sub${open ? ' open' : ''}`} onMouseEnter={show} onMouseLeave={hide}>
+    <div ref={anchorRef} className={`menu-sub${open ? ' open' : ''}`} onMouseEnter={onOpen} onMouseLeave={onScheduleClose}>
       <button
         type="button"
         className="menu-item"
@@ -80,7 +71,7 @@ function MenuBranch({ item, onPick, rootRef }) {
         onClick={(e) => {
           e.preventDefault()
           e.stopPropagation()
-          setOpen((v) => !v)
+          onToggle()
         }}
       >
         <span className="menu-label">{item.label}</span>
@@ -88,13 +79,13 @@ function MenuBranch({ item, onPick, rootRef }) {
           <IconChevronRight size={12} />
         </span>
       </button>
-      {open && <SubMenu items={item.children} onPick={onPick} onEnter={show} onLeave={hide} anchorRef={anchorRef} rootRef={rootRef} />}
+      {open && <SubMenu items={item.children} onPick={onPick} onEnter={onOpen} onLeave={onScheduleClose} anchorRef={anchorRef} rootRef={rootRef} />}
     </div>
   )
 }
 
-function ColorPalette({ item, onPick }) {
-  return <div className="menu-color-palette" role="group" aria-label={item.label}>
+function ColorPalette({ item, onPick, onHover }) {
+  return <div className="menu-color-palette" role="group" aria-label={item.label} onMouseEnter={onHover}>
     {item.colors.map(color => <button
       key={color.value}
       type="button"
@@ -113,17 +104,52 @@ function ColorPalette({ item, onPick }) {
 }
 
 function MenuItems({ items, onPick, rootRef }) {
-  return items.map((it, i) =>
-    it.sep ? (
+  const [openKey, setOpenKey] = useState(null)
+  const closeTimer = useRef(null)
+
+  useEffect(() => () => clearTimeout(closeTimer.current), [])
+
+  // 同级菜单项共享唯一展开的子菜单键：滑入任意相邻项或普通项时立刻切换，绝不同时高亮两个父项。
+  const closeNow = () => {
+    clearTimeout(closeTimer.current)
+    setOpenKey(null)
+  }
+  const openBranch = (key) => {
+    clearTimeout(closeTimer.current)
+    setOpenKey(key)
+  }
+  const toggleBranch = (key) => {
+    clearTimeout(closeTimer.current)
+    setOpenKey((cur) => (cur === key ? null : key))
+  }
+  const scheduleClose = (key) => {
+    clearTimeout(closeTimer.current)
+    closeTimer.current = setTimeout(() => {
+      setOpenKey((cur) => (cur === key ? null : cur))
+    }, 120)
+  }
+
+  return items.map((it, i) => {
+    const key = `${it.label}-${i}`
+    return it.sep ? (
       <hr key={`sep-${i}`} />
     ) : it.colors ? (
-      <ColorPalette key={`colors-${i}`} item={it} onPick={onPick} />
+      <ColorPalette key={`colors-${i}`} item={it} onPick={onPick} onHover={closeNow} />
     ) : it.children ? (
-      <MenuBranch key={`${it.label}-${i}`} item={it} onPick={onPick} rootRef={rootRef} />
+      <MenuBranch
+        key={key}
+        item={it}
+        open={openKey === key}
+        onOpen={() => openBranch(key)}
+        onToggle={() => toggleBranch(key)}
+        onScheduleClose={() => scheduleClose(key)}
+        onPick={onPick}
+        rootRef={rootRef}
+      />
     ) : (
-      <MenuButton key={`${it.label}-${i}`} item={it} onPick={onPick} />
+      <MenuButton key={key} item={it} onPick={onPick} onHover={closeNow} />
     )
-  )
+  })
 }
 
 export default function ContextMenu({ menu, onClose, keyboard = false }) {

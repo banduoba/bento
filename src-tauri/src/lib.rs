@@ -42,6 +42,24 @@ static FSEARCH: OnceLock<Option<fsearch::Engine>> = OnceLock::new();
 // Readiness is observed only after a real source query succeeds. Status polling
 // must never enter upstream locks or initialize the heavy indexing engine.
 static FSEARCH_READY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static CONTENT_INDEX_ENABLED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub(crate) fn enable_content_index() {
+    CONTENT_INDEX_ENABLED.store(true, std::sync::atomic::Ordering::Relaxed);
+    if let Some(Some(eng)) = FSEARCH.get() {
+        eng.enable_content_indexing();
+    }
+}
+
+#[tauri::command]
+fn set_content_index_enabled(enabled: bool) {
+    CONTENT_INDEX_ENABLED.store(enabled, std::sync::atomic::Ordering::Relaxed);
+    if enabled {
+        if let Some(Some(eng)) = FSEARCH.get() {
+            eng.enable_content_indexing();
+        }
+    }
+}
 
 fn fsearch_skip_dirs(home: &str, full_disk_access: bool) -> Vec<PathBuf> {
     use std::ffi::OsString;
@@ -57,12 +75,17 @@ fn fsearch_skip_dirs(home: &str, full_disk_access: bool) -> Vec<PathBuf> {
                 .collect()
         };
     for p in [
-        "/private/var/folders",
-        "/private/var/vm",
-        "/private/var/tmp",
-        "/System/Volumes/Data/private/var/folders",
-        "/System/Volumes/Data/private/var/vm",
-        "/System/Volumes/Data/private/var/tmp",
+        "/System",
+        "/Library",
+        "/usr",
+        "/bin",
+        "/sbin",
+        "/private",
+        "/opt",
+        "/cores",
+        "/System/Volumes/Data/private",
+        "/System/Volumes/Data/Library",
+        "/System/Volumes/Data/usr",
     ] {
         skip.push(PathBuf::from(p));
     }
@@ -70,11 +93,18 @@ fn fsearch_skip_dirs(home: &str, full_disk_access: bool) -> Vec<PathBuf> {
         let h = Path::new(home);
         for rel in [
             "Library/Caches",
+            "Library/Containers",
+            "Library/Group Containers",
+            "Library/Developer",
             "Library/Logs",
             "Library/Saved Application State",
             "Library/WebKit",
+            "Library/Application Support/Google",
+            "Library/Application Support/Code",
             ".cache",
             ".Trash",
+            ".npm",
+            ".cargo/registry",
         ] {
             skip.push(h.join(rel));
         }
@@ -87,10 +117,14 @@ fn fsearch_engine() -> Option<&'static fsearch::Engine> {
         .get_or_init(|| {
             let home = std::env::var("HOME").unwrap_or_default();
             let skip = fsearch_skip_dirs(&home, fsearch::has_full_disk_access());
+            let index_content = CONTENT_INDEX_ENABLED.load(std::sync::atomic::Ordering::Relaxed);
             match search_index::engine_dir(&home).and_then(|dir| fsearch::Engine::start(fsearch::Options {
                 dir,
                 home,
                 skip: Some(skip),
+                index_content,
+                prefault: false,
+                search_threads: Some(4),
             })) {
                 Ok(e) => Some(e),
                 Err(err) => {
@@ -1373,7 +1407,7 @@ async fn search(
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
     search_results::search_query(
         query, scope, root, show_hidden, limit, roots, mode,
-        format!("legacy_{}", NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)), None, None, None,
+        format!("legacy_{}", NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)), None, None, None, None,
     ).await.map(|r| r.items)
 }
 
@@ -3281,6 +3315,7 @@ pub fn run() {
             append_error_log,
             save_window_state,
             fsearch_status,
+            set_content_index_enabled,
             search_index::rebuild_search_index,
             session_store::load_session,
             session_store::save_session,

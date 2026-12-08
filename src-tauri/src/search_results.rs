@@ -100,6 +100,7 @@ struct Request {
     format: String,
     limit: usize,
     use_local_index: bool,
+    use_content_index: bool,
     include_system_files: bool,
 }
 fn cancelled(cancel: &AtomicBool) -> Result<()> {
@@ -1524,8 +1525,10 @@ fn verify_live_names(
             }
             queue.push(home);
         }
-        queue.push(PathBuf::from("/Volumes"));
-        queue.push(PathBuf::from("/"));
+        if request.include_system_files {
+            queue.push(PathBuf::from("/Volumes"));
+            queue.push(PathBuf::from("/"));
+        }
     } else {
         let mut configured = roots.to_vec();
         configured.sort_by_key(|path| path.components().count());
@@ -1540,11 +1543,21 @@ fn verify_live_names(
         publish(&snapshot);
     };
     progress(response, 0);
+    let started = Instant::now();
+    let max_duration = if unrestricted {
+        Duration::from_millis(280)
+    } else {
+        Duration::from_millis(1500)
+    };
+    let max_entries = if unrestricted { 15_000 } else { 100_000 };
     let mut last_update = Instant::now();
     let mut visited = 0;
     let mut completed: HashSet<PathBuf> = HashSet::new();
     'roots: for root in queue {
         cancelled(cancel)?;
+        if started.elapsed() >= max_duration || visited >= max_entries {
+            break 'roots;
+        }
         if !visible(&root, request.show_hidden) || completed.iter().any(|p| root.starts_with(p)) {
             continue;
         }
@@ -1554,6 +1567,9 @@ fn verify_live_names(
         let mut stack = vec![entries];
         while let Some(entries) = stack.last_mut() {
             cancelled(cancel)?;
+            if started.elapsed() >= max_duration || visited >= max_entries {
+                break 'roots;
+            }
             if last_update.elapsed() >= Duration::from_millis(400) {
                 progress(response, visited);
                 last_update = Instant::now();
@@ -1787,12 +1803,13 @@ fn global_search(request: &Request, cancel: &AtomicBool) -> Result<SearchRespons
     if request.mode == "name" {
         return progressive_global_names(request, cancel, &|_| {});
     }
-    if !request.use_local_index {
+    if !request.use_local_index || !request.use_content_index {
         return Err(SearchError::new(
             "localIndexDisabled",
-            "全局内容搜索需在「设置 → 搜索」中开启「高速本地索引（fsearch）」，或切换到「当前文件夹 / 主目录」进行免索引内容搜索。",
+            "全局全文内容索引默认关闭以节省内存与 CPU；可在「设置 → 搜索」中开启「全局全文内容索引」，或切换到「当前文件夹 / 主目录」进行免索引内容搜索。",
         ));
     }
+    super::enable_content_index();
     let roots = request
         .roots
         .iter()
@@ -1949,6 +1966,7 @@ pub async fn search_query(
     format: Option<String>,
     use_local_index: Option<bool>,
     include_system_files: Option<bool>,
+    use_content_index: Option<bool>,
 ) -> Result<SearchResponse> {
     execute_search(
         query,
@@ -1961,6 +1979,7 @@ pub async fn search_query(
         request_id,
         format,
         use_local_index.unwrap_or(true),
+        use_content_index.unwrap_or(true),
         include_system_files.unwrap_or(true),
         None,
     )
@@ -1979,6 +1998,7 @@ pub async fn search_query_stream(
     format: Option<String>,
     use_local_index: Option<bool>,
     include_system_files: Option<bool>,
+    use_content_index: Option<bool>,
     on_progress: tauri::ipc::Channel<SearchResponse>,
 ) -> Result<SearchResponse> {
     execute_search(
@@ -1992,6 +2012,7 @@ pub async fn search_query_stream(
         request_id,
         format,
         use_local_index.unwrap_or(true),
+        use_content_index.unwrap_or(true),
         include_system_files.unwrap_or(true),
         Some(on_progress),
     )
@@ -2008,6 +2029,7 @@ async fn execute_search(
     request_id: String,
     format: Option<String>,
     use_local_index: bool,
+    use_content_index: bool,
     include_system_files: bool,
     on_progress: Option<tauri::ipc::Channel<SearchResponse>>,
 ) -> Result<SearchResponse> {
@@ -2022,6 +2044,7 @@ async fn execute_search(
         format: format.unwrap_or_else(|| "all".into()),
         limit: limit.unwrap_or(200).clamp(1, 1000),
         use_local_index,
+        use_content_index,
         include_system_files,
     };
     tauri::async_runtime::spawn_blocking(move || {
@@ -2117,6 +2140,7 @@ mod tests {
             format: "all".into(),
             limit: 200,
             use_local_index: true,
+            use_content_index: true,
             include_system_files: true,
         }
     }
@@ -2484,6 +2508,7 @@ mod tests {
             Some("document".into()),
             None,
             None,
+            None,
         ))
         .unwrap();
         assert_eq!(r.items.len(), 1);
@@ -2501,6 +2526,7 @@ mod tests {
             None,
             None,
             "missing_pane".into(),
+            None,
             None,
             None,
             None,
@@ -2537,6 +2563,7 @@ mod tests {
                 None,
                 Some("name".into()),
                 request_id.into(),
+                None,
                 None,
                 None,
                 None,
@@ -3288,6 +3315,7 @@ mod tests {
             None,
             None,
             None,
+            None,
         ));
         assert_eq!(result.err().unwrap().code, "invalidQuery");
 
@@ -3301,6 +3329,7 @@ mod tests {
             Some("content".into()),
             "global_content_local_index_disabled".into(),
             None,
+            Some(true),
             Some(false),
             Some(false),
         ));

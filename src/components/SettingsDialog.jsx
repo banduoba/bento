@@ -23,7 +23,7 @@ const SECTIONS = [
  */
 export default function SettingsDialog({
   analyticsEnabled, onAnalyticsEnabledChange, analyticsPersistenceError, shortcuts = {}, onShortcutsChange,
-  open: visible, searchPaths, onChange, useLocalIndex = false, onUseLocalIndexChange, includeSystemFiles = false, onIncludeSystemFilesChange, showHidden, onShowHiddenChange, autoRefresh, onAutoRefreshChange, layout, onLayoutChange, enterAction, onEnterActionChange, onExportSettings, onImportSettings, onRebuildIndex, onClose,
+  open: visible, searchPaths, onChange, useLocalIndex = true, onUseLocalIndexChange, useContentIndex = false, onUseContentIndexChange, includeSystemFiles = false, onIncludeSystemFilesChange, showHidden, onShowHiddenChange, autoRefresh, onAutoRefreshChange, layout, onLayoutChange, enterAction, onEnterActionChange, onExportSettings, onImportSettings, onRebuildIndex, onClose,
 }) {
   const [busy, setBusy] = useState(false)
   const [indexStatus, setIndexStatus] = useState(null)
@@ -226,8 +226,8 @@ export default function SettingsDialog({
               {hasTauri && <div className="settings-card">
                 <div className="settings-option">
                   <div className="settings-label">
-                    <div className="settings-option-title" id="settings-local-index-title">高速本地索引（fsearch）</div>
-                    <p id="settings-local-index-description">关闭时全局文件名搜索直接使用 macOS 系统 Spotlight，可节省约 200+ MB 内存与后台索引 CPU；开启后支持全盘内容搜索与独立本地索引。</p>
+                    <div className="settings-option-title" id="settings-local-index-title">高速文件名索引（fsearch）</div>
+                    <p id="settings-local-index-description">默认开启轻量纯文件名索引（不建全文索引、不预占整块物理内存），实现 10–30ms 毫秒级全局搜文件名；关闭后仅使用 macOS Spotlight。</p>
                   </div>
                   <button
                     type="button"
@@ -237,6 +237,23 @@ export default function SettingsDialog({
                     aria-labelledby="settings-local-index-title"
                     aria-describedby="settings-local-index-description"
                     onClick={() => onUseLocalIndexChange?.(!useLocalIndex)}
+                  >
+                    <span />
+                  </button>
+                </div>
+                <div className="settings-option">
+                  <div className="settings-label">
+                    <div className="settings-option-title" id="settings-content-index-title">全局全文内容索引</div>
+                    <p id="settings-content-index-description">默认关闭以节省约 150–200 MB 内存与后台建索引 CPU；关闭时仍可在「当前文件夹 / 主目录」范围进行实时内容搜索。</p>
+                  </div>
+                  <button
+                    type="button"
+                    className="settings-toggle"
+                    role="switch"
+                    aria-checked={!!useContentIndex}
+                    aria-labelledby="settings-content-index-title"
+                    aria-describedby="settings-content-index-description"
+                    onClick={() => onUseContentIndexChange?.(!useContentIndex)}
                   >
                     <span />
                   </button>
